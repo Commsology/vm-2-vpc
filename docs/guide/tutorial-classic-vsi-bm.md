@@ -55,7 +55,7 @@ export V2V_TLS_FINGERPRINT=<certificate fingerprint of v2vd>
 export IC_API_KEY=<your API key>
 ```
 
-The Classic server is `v2v-lab-lin`, Ubuntu 24.04, in the Frankfurt data centre `fra02`. It has a 25 GB boot disk, a 2 GB swap disk and a 25 GB data disk. Its Classic id is 160612154. The bare metal server is `v2v-0530fd91-v2v-p11-b`, profile `mx3d-metal-16x128`. It has one 480 GB boot drive and four 7,680 GB secondary drives, in zone `eu-de-2` and resource group `vsphere-2-vpc-rg`. The server bills USD 4.26 an hour whether or not a move runs.
+The Classic server is `v2v-lab-lin`, Ubuntu 24.04, in the Frankfurt data centre `fra02`. It has a 25 GB boot disk, a 2 GB swap disk and a 25 GB data disk. Its Classic id is 0000005. The bare metal server is `v2v-0530fd91-v2v-p11-b`, profile `mx3d-metal-16x128`. It has one 480 GB boot drive and four 7,680 GB secondary drives, in zone `eu-de-2` and resource group `vsphere-2-vpc-rg`. The server bills USD 4.26 an hour whether or not a move runs.
 
 ## Step 1: Record the state of the Classic server
 
@@ -103,7 +103,7 @@ The file holds 878 lines, one for each file:
 `v2vd` saves every plan it makes. Make the plan with the command. Each option names one thing:
 
 - `--source classic-vsi` reads the server from the Classic API.
-- `--vm 160612154` is the Classic id of the server, from the `id` column of `ibmcloud sl vs list`.
+- `--vm 0000005` is the Classic id of the server, from the `id` column of `ibmcloud sl vs list`.
 - `--target bare-metal` makes a bare metal server the target. Without it the target is a VPC virtual server.
 - `--profile mx3d-metal-16x128` is the profile of the bare metal server. A server that is reused must be on this profile.
 - `--bios-to-uefi convert` lets the move convert a guest that boots by BIOS. The conversion adds a 512 MiB EFI system partition to the boot drive and sets the guest up to boot from it.
@@ -118,7 +118,7 @@ The file holds 878 lines, one for each file:
 - `-o lin1.yaml` is the file the plan is written to.
 
 ```sh
-v2v plan --source classic-vsi --vm 160612154 --target bare-metal --profile mx3d-metal-16x128 --bios-to-uefi convert --bm-reuse-server v2v-0530fd91-v2v-p11-b --ip <new server address> --subnet v2v-p11-subnet --worker-subnet v2v-p11-subnet --security-group v2v-lab-sg --ssh-key v2v-lab-key2 --tag project:vsphere-2-vpc --worker-prebuilt -o lin1.yaml
+v2v plan --source classic-vsi --vm 0000005 --target bare-metal --profile mx3d-metal-16x128 --bios-to-uefi convert --bm-reuse-server v2v-0530fd91-v2v-p11-b --ip <new server address> --subnet v2v-p11-subnet --worker-subnet v2v-p11-subnet --security-group v2v-lab-sg --ssh-key v2v-lab-key2 --tag project:vsphere-2-vpc --worker-prebuilt -o lin1.yaml
 ```
 
 The command checks the plan and prints every warning. The output shows nine warnings and the line that names the plan file. The plan has three disks, because it leaves out the 64 MB configuration disk and the CD device. The angle-bracket values replace values that were removed from the page:
@@ -344,7 +344,7 @@ The new server holds 885 files, against 878 on the Classic server. All 12 files 
 After a successful move the tool powers the Classic server off, so that two copies of the guest never run. Read its power state with the Classic API:
 
 ```sh
-ibmcloud sl call-api SoftLayer_Virtual_Guest getPowerState --init 160612154
+ibmcloud sl call-api SoftLayer_Virtual_Guest getPowerState --init 0000005
 ```
 
 The output shows that the server is halted:
@@ -359,14 +359,14 @@ The output shows that the server is halted:
 To start the Classic server again, for example to compare it with the new server, call `powerOn`. In a run of this server the call returned `true`. The state stayed `HALTED` for more than a minute while Classic worked on the server, and then changed to `RUNNING`:
 
 ```sh
-ibmcloud sl call-api SoftLayer_Virtual_Guest powerOn --init 160612154
+ibmcloud sl call-api SoftLayer_Virtual_Guest powerOn --init 0000005
 ```
 
 ```
 true
 ```
 
-A Classic server that you start by hand runs a second copy of the guest, with the same host name and the same data as the bare metal server. Power it off again with `ibmcloud sl call-api SoftLayer_Virtual_Guest powerOff --init 160612154` when you have finished.
+A Classic server that you start by hand runs a second copy of the guest, with the same host name and the same data as the bare metal server. Power it off again with `ibmcloud sl call-api SoftLayer_Virtual_Guest powerOff --init 0000005` when you have finished.
 
 ## Step 8: Cancel a move to put the Classic server back
 
