@@ -65,14 +65,14 @@ export V2V_TLS_FINGERPRINT=<certificate fingerprint of v2vd>
 export IC_API_KEY=<your API key>
 ```
 
-The Classic server in this page is `v2v-lab-win`, Windows Server 2022 Standard, with a 100 GB boot disk (C:), a 100 GB data disk (E:), a 2 GB disk that holds only the paging file, and a 64 MB configuration disk, in the Frankfurt data centre `fra02`. Its Classic id is 160612158. The VPC is `v2v-lab-vpc`, zone `eu-de-3`, in resource group `vsphere-2-vpc-rg`. Times in the move's output are UTC. The Classic API shows times in US Central time, six hours behind UTC, so a Classic time of 06:44:49-06:00 is 12:44:49 UTC.
+The Classic server in this page is `v2v-lab-win`, Windows Server 2022 Standard, with a 100 GB boot disk (C:), a 100 GB data disk (E:), a 2 GB disk that holds only the paging file, and a 64 MB configuration disk, in the Frankfurt data centre `fra02`. Its Classic id is 0000006. The VPC is `v2v-lab-vpc`, zone `eu-de-3`, in resource group `vsphere-2-vpc-rg`. Times in the move's output are UTC. The Classic API shows times in US Central time, six hours behind UTC, so a Classic time of 06:44:49-06:00 is 12:44:49 UTC.
 
 ## Step 1: Record the checksums on the Classic server
 
 The checksums on the Classic server are the reference for the new server. Record them before the move, because the move shuts the Classic server down and leaves it off. Find the Administrator password that Classic records for the server, and sign in to the server by remote desktop at its private address. The private address is reachable from the control server and not from your computer, so open an SSH tunnel through the control server first and point the remote desktop client at `localhost:3389`:
 
 ```sh
-ibmcloud sl vs credentials 160612158
+ibmcloud sl vs credentials 0000006
 ssh -N -L 3389:<Classic private address>:3389 -i v2v-lab-key ubuntu@<control server address>
 ```
 
@@ -132,7 +132,7 @@ Select **Sources** in the navigation of the web interface. The page lists the sa
 Make the plan. Each option names one thing:
 
 - `--source classic-vsi` reads the server from the Classic API.
-- `--vm 160612158` is the Classic id of the server, from the `id` column of `ibmcloud sl vs list`.
+- `--vm 0000006` is the Classic id of the server, from the `id` column of `ibmcloud sl vs list`.
 - `--subnet v2v-lab-subnet` is the name of the VPC subnet that the new server goes in. `ibmcloud is subnets` lists the names.
 - `--security-group v2v-lab-sg` is the name of a security group in that subnet's VPC. The new server and the worker both get it. It must allow SSH from the control server for the worker, and TCP 3389 or 5985 from the control server for the new server. `ibmcloud is security-groups` lists the names.
 - `--ssh-key v2v-lab-key` is the name of an RSA SSH key in the region. The new server's Administrator password can be read only with its private key. `ibmcloud is keys` lists the names.
@@ -144,7 +144,7 @@ The command checks the plan, prints every warning, and writes the plan to a file
 
 ```sh
 mkdir -p plans
-v2v plan --source classic-vsi --vm 160612158 --subnet v2v-lab-subnet --security-group v2v-lab-sg --ssh-key v2v-lab-key --worker-prebuilt --tag project:vsphere-2-vpc -o plans/classic-win1.yaml
+v2v plan --source classic-vsi --vm 0000006 --subnet v2v-lab-subnet --security-group v2v-lab-sg --ssh-key v2v-lab-key --worker-prebuilt --tag project:vsphere-2-vpc -o plans/classic-win1.yaml
 ```
 
 The output lists the warnings and the line that names the plan file. The tool printed these lines on 17 December 2026, with twelve warnings. The page writes the SSH key of the lab as `v2v-lab-key`, the plan file with a short path, and the card addresses as `<MAC address>`. The plan has two disks, because it leaves out the 2 GB paging-file disk and the 64 MB configuration disk. The warning about the capture prints 215 GB because the tool prints decimal gigabytes; that is the same amount as the 200 GiB of the two disks. The plan reads the server by image and names the stock image `ibm-windows-server-2022-full-standard-amd64-44`, which carries the licence of the new server. The warning about the Administrator password names both passwords and says to try the VPC one first:
@@ -159,7 +159,7 @@ warning: the clock of the new Windows server for v2v-lab-win.v2v.lab can start s
 warning: the Classic API does not report whether server v2v-lab-win.v2v.lab starts by BIOS or UEFI, so the plan could not read it and records BIOS; the new server's profile, and the plan's refusal of a bare metal target left at biosToUefi refuse, rest on that; the move reads the copied disk after the first copy, and for a bare metal target a disk that already has an EFI system partition with a boot loader is left as it is, so for a server that may already boot by UEFI set target.bareMetal.biosToUefi to convert (plan-classic-firmware-assumed)
 warning: the new server's card gets a MAC address VPC chooses (the source's: <MAC address>, <MAC address>); Linux network settings that name the old address are rewritten, but software licensed to a MAC address must be licensed again (plan-mac-changes)
 warning: the confirm step reaches the new server for v2v-lab-win.v2v.lab from the control server on remote desktop (tcp 3389) or WinRM (tcp 5985) and waits until one answers, so the security group v2v-lab-sg of the new server must allow tcp 3389 or tcp 5985 from the control server; if it does not, the step waits for the whole boot time and then fails. The tool does not check the rules (plan-confirm-reach)
-warning: the Classic server has a swap disk, device 1 (160612158-SWAP), which the plan leaves out: an image holds no data of it, and the new server makes its own paging space (note-classic-swap-left)
+warning: the Classic server has a swap disk, device 1 (0000006-SWAP), which the plan leaves out: an image holds no data of it, and the new server makes its own paging space (note-classic-swap-left)
 warning: the Classic server has a configuration disk, device 7 (v2v-lab-win - Metadata, 64 MB), which the plan leaves out: VPC makes its own configuration disk for the new server, so it is not copied (note-classic-config-disk-left)
 warning: Classic reports the boot disk of the Classic server as 100 GB, but the real disk is a little larger, so the new boot volume is 101 GB; the other volumes keep the size Classic reports (note-classic-boot-volume-larger)
 wrote plans/classic-win1.yaml: move v2v-lab-win to v2v-lab-win on cx3d-2x5, 2 disks
@@ -291,7 +291,7 @@ Try both passwords, the VPC one first. Which Administrator password the new serv
 ibmcloud is instance-initialization-values v2v-lab-win --private-key @v2v-lab-key
 ```
 
-The output lists the key and the encrypted password, and a `Password` row with the clear password. Keep that password and the private key. If the server rejects it, try the password that Classic records for the source (`ibmcloud sl vs credentials 160612158`): on one server of an earlier run the new server kept it and rejected the password that VPC sets. The output of this command is not quoted on this page, because it holds the password. If both are rejected in the first minute after the confirm step ended, wait and try again: in a run on 17 December 2026 both were rejected 10 seconds after the confirm step ended and the VPC password was accepted at 20:58:30, because Cloudbase-Init had not set the password yet.
+The output lists the key and the encrypted password, and a `Password` row with the clear password. Keep that password and the private key. If the server rejects it, try the password that Classic records for the source (`ibmcloud sl vs credentials 0000006`): on one server of an earlier run the new server kept it and rejected the password that VPC sets. The output of this command is not quoted on this page, because it holds the password. If both are rejected in the first minute after the confirm step ended, wait and try again: in a run on 17 December 2026 both were rejected 10 seconds after the confirm step ended and the VPC password was accepted at 20:58:30, because Cloudbase-Init had not set the password yet.
 
 Sign in as `Administrator` with the password, by remote desktop on port 3389 or in a PowerShell session on the server, from a host that the security group lets in. The new server has no floating IP; reach its private address from the control server, with an SSH tunnel as in Step 1 (`ssh -N -L 3389:<new server address>:3389 -i v2v-lab-key ubuntu@<control server address>`), and sign in at `localhost:3389`. Run the command in PowerShell on the new server. It prints the host name, the system, the time, the checksums of the files written on the Classic server, the drives, the card's address, and the Xen services:
 
@@ -362,7 +362,7 @@ Connection to <new server address> 5986 port [tcp/*] succeeded!
 The tool powers the Classic server off after the move, so two copies of the guest never run unless you start it. Check the power state:
 
 ```sh
-ibmcloud sl call-api SoftLayer_Virtual_Guest getPowerState --init 160612158
+ibmcloud sl call-api SoftLayer_Virtual_Guest getPowerState --init 0000006
 ```
 
 The state is `HALTED`:
@@ -377,7 +377,7 @@ The state is `HALTED`:
 To compare the two copies, start the Classic server:
 
 ```sh
-ibmcloud sl call-api SoftLayer_Virtual_Guest powerOn --init 160612158
+ibmcloud sl call-api SoftLayer_Virtual_Guest powerOn --init 0000006
 ```
 
 The call returns `true`:
@@ -455,9 +455,9 @@ error at 5-capture: the move was cancelled
 In this run the move ended with two warnings, because Classic was still working on the capture: it refused the tool's power on (`HTTP 500 ... The requested action cannot be performed while there is an active transaction`), and it refused to delete the image template (`v2v-b3af3110-img`) for the same reason. The Classic server stayed halted. Check, and when `getActiveTransactions` lists nothing, start it and delete the template yourself:
 
 ```sh
-ibmcloud sl call-api SoftLayer_Virtual_Guest getPowerState --init 160612158
-ibmcloud sl call-api SoftLayer_Virtual_Guest getActiveTransactions --init 160612158
-ibmcloud sl call-api SoftLayer_Virtual_Guest powerOn --init 160612158
+ibmcloud sl call-api SoftLayer_Virtual_Guest getPowerState --init 0000006
+ibmcloud sl call-api SoftLayer_Virtual_Guest getActiveTransactions --init 0000006
+ibmcloud sl call-api SoftLayer_Virtual_Guest powerOn --init 0000006
 ibmcloud sl call-api SoftLayer_Account getBlockDeviceTemplateGroups --mask "id,name"
 ibmcloud sl call-api SoftLayer_Virtual_Guest_Block_Device_Template_Group deleteObject --init <template id>
 ```
@@ -508,7 +508,7 @@ DriveLetter FileSystemLabel         Size
 ### Warm step 2: Make the plan
 
 ```sh
-v2v plan --source classic-vsi --warm --vm 160612158 --subnet v2v-lab-subnet --security-group v2v-lab-sg --ssh-key v2v-lab-key --worker-prebuilt --tag project:vsphere-2-vpc -o plans/classic-win-warm.yaml
+v2v plan --source classic-vsi --warm --vm 0000006 --subnet v2v-lab-subnet --security-group v2v-lab-sg --ssh-key v2v-lab-key --worker-prebuilt --tag project:vsphere-2-vpc -o plans/classic-win-warm.yaml
 ```
 
 The plan has three disks, because a warm move copies the 2 GB paging-file disk too (the cold route leaves it out), and it has `mode: warm` and `sourceMode: agent`. The new volume for that disk is 10 GB. The lab printed the warnings below, with the file path and the key name shortened as on this page and the card addresses replaced:
@@ -775,7 +775,7 @@ Delete the new server, as in Next steps, and start the Classic server if you wan
 
 ```sh
 ibmcloud is instance-delete v2v-lab-win -f
-ibmcloud sl call-api SoftLayer_Virtual_Guest powerOn --init 160612158
+ibmcloud sl call-api SoftLayer_Virtual_Guest powerOn --init 0000006
 ```
 
 ### What this part does not show
