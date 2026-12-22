@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // ChooseRestorePoint picks the restore point a request names from rps, which are newest first. An id wins over

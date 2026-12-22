@@ -10,9 +10,10 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classic"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/classic"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // VPCLister is the read-only VPC calls the page's lists use, for one region. *vpc.SDKClient is one.
@@ -105,8 +106,17 @@ func withoutMoveKeys(keys []vpc.Key) []vpc.Key {
 	return out
 }
 
+// vpcImages lists the region's images. With guest=linux or guest=windows it lists only the stock images a move of
+// that guest family could use, one for each operating system and version; any other guest value lists them all.
 func (s *Server) vpcImages(w http.ResponseWriter, r *http.Request) {
-	vpcList(s, w, r, func(ctx context.Context, l VPCLister) ([]vpc.Image, error) { return l.Images(ctx) })
+	guest := r.URL.Query().Get("guest")
+	vpcList(s, w, r, func(ctx context.Context, l VPCLister) ([]vpc.Image, error) {
+		images, err := l.Images(ctx)
+		if err == nil && (guest == "linux" || guest == "windows") {
+			return moves.ImagesThatFit(images, guest), nil
+		}
+		return images, err
+	})
 }
 
 // vpcSubnets lists the subnets of the VPC in the query, or of every VPC in the region when there is none.
@@ -221,6 +231,18 @@ func (s *Server) classicServer(kind classic.Kind) http.HandlerFunc {
 			return
 		}
 		v, err := s.d.Moves.ClassicServer(r.Context(), r.URL.Query().Get("source"), kind, ref)
+		if err != nil {
+			s.classicFailed(w, err)
+			return
+		}
+		s.writeJSON(w, http.StatusOK, v)
+	}
+}
+
+// classicServers lists the account's servers of one kind, so the page can offer them to choose from.
+func (s *Server) classicServers(kind classic.Kind) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		v, err := s.d.Moves.ClassicServers(r.Context(), r.URL.Query().Get("source"), kind)
 		if err != nil {
 			s.classicFailed(w, err)
 			return

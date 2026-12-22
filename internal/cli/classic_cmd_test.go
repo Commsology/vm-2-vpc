@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 func TestPlanSourceClassicSendsItsFields(t *testing.T) {
@@ -89,5 +89,20 @@ func TestPlanHelpSaysHowAClassicMoveIsStarted(t *testing.T) {
 	}
 	if !strings.Contains(text, "Start it with v2v move start") {
 		t.Errorf("the help of plan does not say how a Classic move is started: %s", text)
+	}
+}
+
+func TestHelpSaysWhatKerberosSignInNeedsAndWhatItLeavesOut(t *testing.T) {
+	h := newHarness(t)
+	_, text := h.runRaw("--help")
+	for _, want := range []string{
+		"local administrator",
+		"domain-joined",
+		"not CredSSP or NTLM",
+		"12 hours",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the help of v2v does not say %q about HYPERV_AUTH=kerberos: %s", want, text)
+		}
 	}
 }

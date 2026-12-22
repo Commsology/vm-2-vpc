@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/pkgmirror"
+	"github.com/neil1taylor/vm-2-vpc/internal/pkgmirror"
 )
 
 // fetchFakeAptGet stands in for apt-get in bm-driver-fetch.sh. FAKE_URIS is what --print-uris prints, one package a line;
@@ -580,5 +580,62 @@ func TestFetchSetsCheckValidUntilExplicitly(t *testing.T) {
 	r := runFetch(t, nil, sameKernelEnv...)
 	if !strings.Contains(r.log, "Acquire::Check-Valid-Until=true") {
 		t.Errorf("apt was not told to check Valid-Until:\n%s", r.log)
+	}
+}
+
+const grubEFIDeb = "grub-efi-amd64_2.12-1ubuntu7_amd64.deb"
+const shimDeb = "shim-signed_1.58+15.8-0ubuntu1_amd64.deb"
+
+// The packages of the BIOS to UEFI conversion (D358) are fetched with the same script in mode uefi: no kernel is
+// needed, and a package that would add a kernel stops the fetch.
+func TestFetchUEFIPackagesNeedsNoKernelAndRefusesAKernelPackage(t *testing.T) {
+	t.Parallel()
+	r := runFetch(t, nil, "PKGS=grub-efi-amd64 shim-signed", "NIC_DRIVER=uefi", "KERNEL=", "FAKE_URIS="+uri(grubEFIDeb, 100)+"\n"+uri(shimDeb, 50))
+	if !strings.Contains(r.out, "deb "+grubEFIDeb+" grub-efi-amd64 2.12-1ubuntu7\n") || !strings.Contains(r.out, "deb "+shimDeb+" shim-signed 1.58+15.8-0ubuntu1\n") || strings.Contains(r.out, "fetch-failed") {
+		t.Errorf("%s", r.out)
+	}
+	r = runFetch(t, nil, "PKGS=grub-efi-amd64", "NIC_DRIVER=uefi", "KERNEL=", "FAKE_URIS="+uri(grubEFIDeb, 100)+"\n"+uri("linux-image-6.8.0-200-generic_6.8.0-200.1_amd64.deb", 100))
+	if !strings.Contains(r.out, "fetch-failed ") || !strings.Contains(r.out, "kernel") || strings.Contains(r.log, "--download-only") {
+		t.Errorf("a kernel package was let through:\n%s", r.out)
+	}
+}
+
+// A guest that already has the boot loader packages needs nothing fetched (#860): when apt would add nothing and dpkg's
+// status shows every package installed, the fetch reports them as present instead of failing.
+func TestFetchUEFIPackagesAlreadyInstalledPassesWithNothingFetched(t *testing.T) {
+	t.Parallel()
+	installed := func(names ...string) string {
+		s := guestStatus
+		for _, n := range names {
+			s += "Package: " + n + "\nStatus: install ok installed\nVersion: 1.0\n\n"
+		}
+		return s
+	}
+	base := []string{"PKGS=grub-efi-amd64 grub-efi-amd64-signed shim-signed", "NIC_DRIVER=uefi", "KERNEL=", "FAKE_URIS="}
+	all := installed("grub-efi-amd64", "grub-efi-amd64-signed", "shim-signed")
+	r := runFetch(t, map[string]string{"var/lib/dpkg/status": all}, base...)
+	if strings.Contains(r.out, "fetch-failed") || strings.Contains(r.out, "deb ") || strings.Count(r.out, "present ") != 3 ||
+		!strings.Contains(r.out, "present grub-efi-amd64\n") || !strings.Contains(r.out, "present shim-signed\n") {
+		t.Errorf("all three installed:\n%s", r.out)
+	}
+	if strings.Contains(r.log, "--download-only") {
+		t.Errorf("something was downloaded:\n%s", r.log)
+	}
+	for name, status := range map[string]string{
+		"one missing":       installed("grub-efi-amd64", "grub-efi-amd64-signed"),
+		"removed, config":   installed("grub-efi-amd64", "grub-efi-amd64-signed") + "Package: shim-signed\nStatus: deinstall ok config-files\nVersion: 1.0\n\n",
+		"half installed":    installed("grub-efi-amd64", "grub-efi-amd64-signed") + "Package: shim-signed\nStatus: install ok half-installed\nVersion: 1.0\n\n",
+		"similar name only": installed("grub-efi-amd64", "grub-efi-amd64-signed", "shim-signed-extra"),
+		"wanted in a field": guestStatus + "Package: other\nStatus: install ok installed\nDepends: grub-efi-amd64, grub-efi-amd64-signed, shim-signed\n\n",
+	} {
+		r := runFetch(t, map[string]string{"var/lib/dpkg/status": status}, base...)
+		if !strings.Contains(r.out, "fetch-failed ") || strings.Contains(r.out, "present ") {
+			t.Errorf("%s: %s", name, r.out)
+		}
+	}
+	// the driver modes keep treating nothing to add as a failure
+	r = runFetch(t, map[string]string{"var/lib/dpkg/status": installed("linux-modules-extra-6.8.0-139-generic")}, "PKGS=linux-modules-extra-6.8.0-139-generic", "NIC_DRIVER=same-kernel", "KERNEL=6.8.0-139-generic", "FAKE_URIS=")
+	if !strings.Contains(r.out, "fetch-failed ") {
+		t.Errorf("driver mode: %s", r.out)
 	}
 }

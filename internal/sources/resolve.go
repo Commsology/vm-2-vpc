@@ -3,7 +3,7 @@ package sources
 import (
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // Resolve is the source a request of kind k means (spec 3.3), for new work: a plan, a listing, a check or a start.

@@ -50,14 +50,15 @@ func (v Verified) Used(p Partition) ([]Extent, error) {
 	if berr != nil {
 		return nil, noFsmap("the filesystem's own records could not be read to check the list (" + berr.Error() + ")")
 	}
-	if n, first := uncovered(Align(bitmaps, p.Length), Align(list, p.Length)); n > 0 {
-		return nil, noFsmap(fmt.Sprintf("the kernel's list misses %d bytes the filesystem's bitmaps mark in use, the first at byte %d of the partition", n, first))
+	if n, first, end := uncovered(Align(bitmaps, p.Length), Align(list, p.Length)); n > 0 {
+		return nil, noFsmap(fmt.Sprintf("the kernel's list misses %d bytes the filesystem's bitmaps mark in use, the first run from byte %d to byte %d of the partition", n, first, end))
 	}
 	return list, nil
 }
 
-// uncovered returns how many bytes of want (sorted, merged) lie outside have (sorted, merged), and where the first is.
-func uncovered(want, have []Extent) (n, first uint64) {
+// uncovered returns how many bytes of want (sorted, merged) lie outside have (sorted, merged), and where the first run of
+// them starts and ends.
+func uncovered(want, have []Extent) (n, first, firstEnd uint64) {
 	j := 0
 	for _, w := range want {
 		pos, end := w.Offset, w.Offset+w.Length
@@ -74,11 +75,13 @@ func uncovered(want, have []Extent) (n, first uint64) {
 				gap = min(end, have[j].Offset)
 			}
 			if n == 0 {
-				first = pos
+				first, firstEnd = pos, gap
+			} else if pos == firstEnd {
+				firstEnd = gap
 			}
 			n += gap - pos
 			pos = gap
 		}
 	}
-	return n, first
+	return n, first, firstEnd
 }

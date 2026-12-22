@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 const passwordsAnswer = `{"passwords":[{"username":"admin","password":"not-this-one"},{"username":"root","password":"` + rootPasswordMarker + `"}]}`
@@ -135,6 +135,24 @@ func TestRootPasswordIsTheRecordedRootOne(t *testing.T) {
 	}
 	f.answers["SoftLayer_Virtual_Guest/1001/getOperatingSystem"] = `{"passwords":[{"username":"root","password":""}]}`
 	if _, err := c.RootPassword(t.Context(), VirtualServer, 1001); help.CodeOf(err) != "classic-no-root-password" {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestRootPasswordOfAWindowsServerIsTheRecordedAdministratorOne(t *testing.T) {
+	f := controlAPI()
+	f.answers["SoftLayer_Virtual_Guest/1001/getOperatingSystem"] = `{"passwords":[{"username":"Administrator","password":"` + rootPasswordMarker + `"}]}`
+	pw, err := newTestClient(t, f).RootPassword(t.Context(), VirtualServer, 1001)
+	if err != nil || string(pw) != rootPasswordMarker {
+		t.Fatalf("%q %v", pw, err)
+	}
+	// root is preferred when both are listed, and an Administrator with no password is not a password
+	f.answers["SoftLayer_Virtual_Guest/1001/getOperatingSystem"] = `{"passwords":[{"username":"administrator","password":"other"},{"username":"root","password":"` + rootPasswordMarker + `"}]}`
+	if pw, err := newTestClient(t, f).RootPassword(t.Context(), VirtualServer, 1001); err != nil || string(pw) != rootPasswordMarker {
+		t.Fatalf("%q %v", pw, err)
+	}
+	f.answers["SoftLayer_Virtual_Guest/1001/getOperatingSystem"] = `{"passwords":[{"username":"Administrator","password":""}]}`
+	if _, err := newTestClient(t, f).RootPassword(t.Context(), VirtualServer, 1001); help.CodeOf(err) != "classic-no-root-password" {
 		t.Fatalf("%v", err)
 	}
 }

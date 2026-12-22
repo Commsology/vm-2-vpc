@@ -2,7 +2,7 @@
 
 package vpc
 
-import "github.com/neil1taylor/vsphere-2-vpc/internal/help"
+import "github.com/neil1taylor/vm-2-vpc/internal/help"
 
 // CheckImage says why an image cannot make a volume or a worker, or returns nil. role is "stock" or "worker" and
 // only shapes the words. found and status come from Client.FindImage: the restore needs the image to exist in

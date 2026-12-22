@@ -10,19 +10,23 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"fmt"
+	"io"
 	"math/big"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcopy"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcutover"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestrecv"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guesttrack"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcutover"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestrecv"
+	"github.com/neil1taylor/vm-2-vpc/internal/guesttrack"
 )
 
 const B = guestlink.BlockSize
@@ -36,9 +40,13 @@ type fakeTracker struct {
 	passes  []byte // the confirmed generation each pass was given
 	// confirmed is the generation of the last confirmed pass as the tracker keeps it, which outlives the agent
 	confirmed byte
+	// fresh is what Fresh says: the tracker was loaded because none was pinned
+	fresh bool
 	// stamped is what the tracker has marked, for Marked: the self-check asks it of each block that differs
 	stamped map[int]map[uint64]bool
 }
+
+func (f *fakeTracker) Fresh() bool { return f.fresh }
 
 func (f *fakeTracker) Marked(i int, block uint64, confirmed byte) (bool, error) {
 	f.mu.Lock()
@@ -115,12 +123,21 @@ type fakeFreezer struct {
 	mu     sync.Mutex
 	frozen int
 	thawed int
+	// hold, when set, makes Freeze wait until it is closed, so a stop can be held while the test acts
+	hold chan struct{}
+	// entered is closed when the first Freeze begins
+	entered chan struct{}
+	once    sync.Once
 }
 
 func (f *fakeFreezer) Mounts() ([]guestcutover.Mount, []guestcutover.Skipped, error) {
 	return []guestcutover.Mount{{Path: "/data", FSType: "ext4"}, {Path: "/", FSType: "ext4"}}, nil, nil
 }
 func (f *fakeFreezer) Freeze(guestcutover.Mount) error {
+	if f.hold != nil {
+		f.once.Do(func() { close(f.entered) })
+		<-f.hold
+	}
 	f.mu.Lock()
 	f.frozen++
 	f.mu.Unlock()
@@ -328,6 +345,101 @@ func (w *world) editSource(path string, block int, fill byte) {
 	}
 }
 
+// lateTracker is a tracker that learns of a write some seconds after it happened, as the Windows one does: a block is
+// stamped only once the agent has asked it to catch up.
+type lateTracker struct {
+	*fakeTracker
+	late    map[int][]uint64
+	catches int
+}
+
+func (l *lateTracker) CatchUp() error {
+	l.catches++
+	for disk, blocks := range l.late {
+		for _, b := range blocks {
+			l.stamp(disk, b)
+		}
+	}
+	return nil
+}
+
+// A write whose event was still on its way when the compare read the block is not a miss: the agent asks a tracker that
+// can catch up to do so before it blames it (#866), says how many blocks that was, and leaves the disk trusted.
+func TestACompareAsksTheTrackerToCatchUpBeforeBlamingItAndSaysHowManyBlocksNeededIt(t *testing.T) {
+	w := newWorld(t, false)
+	var mu sync.Mutex
+	var lines []string
+	w.cfg.Logf = func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		lines = append(lines, fmt.Sprintf(format, args...))
+	}
+	w.cfg.Mapper = usedMapper{used: []guestcopy.Extent{{Offset: 0, Length: 4 * B}}}
+	w.cfg.Disks = func() ([]guestcopy.Disk, error) {
+		return []guestcopy.Disk{
+			{Name: "vdb", Path: w.srcData, Size: 4 * B, Major: 8, Minor: 16},
+			{Name: "vda", Path: w.srcBoot, Size: 8 * B, Major: 8, Minor: 0, Parts: []guestcopy.Partition{{Start: 0, Length: 8 * B, FSType: "ext4", Mount: "/"}}},
+		}, nil
+	}
+	lt := &lateTracker{fakeTracker: w.tracker, late: map[int][]uint64{0: {2}}}
+	w.cfg.Tracker = func([]guesttrack.Disk) Tracker { return lt }
+	w.start()
+	w.do(guestlink.Command{Op: guestlink.OpFirstCopy, Planned: w.planned()})
+	w.editSource(w.srcBoot, 2, 45)
+	st := w.do(guestlink.Command{Op: guestlink.OpCompare, Planned: w.planned()})
+	if d := st.Report.Disks[0]; st.Error != "" || d.Tracker != guestlink.TrackerTracking || d.Unmarked != 0 {
+		t.Fatalf("a block the tracker marked once it caught up was blamed on it: %q %+v", st.Error, d)
+	}
+	if lt.catches == 0 {
+		t.Fatal("the tracker was not asked to catch up")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	found := false
+	for _, l := range lines {
+		if strings.Contains(l, "1 blocks differed before the tracker had been told of the writes") && strings.Contains(l, "0 are still unmarked") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the log does not say how many blocks needed the catch-up: %q", lines)
+	}
+}
+
+// The log says for each filesystem, on the first copy and on each compare, whether the list of used blocks or a read of the
+// whole partition found its regions (#693).
+// It runs before the tests that stop a source: a stop that ends frozen leaves the process-wide quiet flag set, and nothing is logged.
+func TestTheFirstCopyAndEachCompareLogHowEachFilesystemWasListed(t *testing.T) {
+	w := newWorld(t, false)
+	var mu sync.Mutex
+	var lines []string
+	w.cfg.Logf = func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		lines = append(lines, fmt.Sprintf(format, args...))
+	}
+	w.cfg.Mapper = usedMapper{used: []guestcopy.Extent{{Offset: 0, Length: 4 * B}}}
+	w.cfg.Disks = func() ([]guestcopy.Disk, error) {
+		return []guestcopy.Disk{
+			{Name: "vdb", Path: w.srcData, Size: 4 * B, Major: 8, Minor: 16},
+			{Name: "vda", Path: w.srcBoot, Size: 8 * B, Major: 8, Minor: 0, Parts: []guestcopy.Partition{{Start: 0, Length: 8 * B, FSType: "ext4", Mount: "/"}}},
+		}, nil
+	}
+	w.start()
+	w.do(guestlink.Command{Op: guestlink.OpFirstCopy, Planned: w.planned()})
+	w.do(guestlink.Command{Op: guestlink.OpCompare, Planned: w.planned()})
+	mu.Lock()
+	defer mu.Unlock()
+	for _, want := range []string{
+		"first copy: / (ext4): used-block list (kernel list and bitmaps agree)",
+		"compare: / (ext4): used-block list (kernel list and bitmaps agree)",
+	} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("log lacks %q; log = %q", want, lines)
+		}
+	}
+}
+
 func TestFirstCopyCopiesEveryDiskInPlanOrderAndWritesTheBootVolumesGaps(t *testing.T) {
 	w := newWorld(t, true)
 	// a hole in the boot disk: zero on the source, stock-image bytes on the target
@@ -423,6 +535,33 @@ func TestCompareLeavesTheTrackerTrustedWhenEveryDifferenceWasMarked(t *testing.T
 	}
 }
 
+func TestAResyncCompareSendsWhatTheInterruptedCopyLeftAndDoesNotBlameTheTracker(t *testing.T) {
+	w := newWorld(t, true)
+	w.start()
+	w.do(guestlink.Command{Op: guestlink.OpFirstCopy, Planned: w.planned()})
+	// blocks the first copy had not yet sent when the worker was lost: changed, and never marked
+	w.editSource(w.srcBoot, 5, 33)
+	w.editSource(w.srcBoot, 6, 34)
+	w.editSource(w.srcData, 2, 35)
+	st := w.do(guestlink.Command{Op: guestlink.OpCompare, Resync: true, Planned: w.planned()})
+	if st.Error != "" || !w.targetsMatch() {
+		t.Fatalf("status %+v: the compare must still send what differs", st)
+	}
+	for i, d := range st.Report.Disks {
+		if d.Tracker != guestlink.TrackerTracking || d.Unmarked != 0 {
+			t.Errorf("disk %d %+v: the tracker was blamed", i, d)
+		}
+	}
+	// the tracker is still trusted: a later pass on the disk sends only marked blocks
+	w.editSource(w.srcBoot, 2, 77)
+	w.tracker.dirty[0], w.tracker.dirty[1] = 0, 0
+	w.do(guestlink.Command{Op: guestlink.OpPass, Planned: w.planned()})
+	boot, _ := os.ReadFile(w.dstBoot)
+	if boot[2*B] == 77 {
+		t.Fatal("a pass sent an unmarked block, so the disk was made untrusted")
+	}
+}
+
 func TestCompareNamesAWriteTheTrackerNeverMarkedAndMarksThatDiskUntrusted(t *testing.T) {
 	w := newWorld(t, true)
 	w.start()
@@ -502,6 +641,75 @@ func TestOnlyWrittenRegionsOfAFilesystemAreCheckedByTheCompare(t *testing.T) {
 	if d := st.Report.Disks[0]; d.Tracker != guestlink.TrackerUntrusted || d.Unmarked != 1 || d.FirstUnmarked != 2 {
 		t.Fatalf("a difference inside the used blocks did not count: %+v", d)
 	}
+}
+
+// A block the file system gave out after the first copy, but never wrote, reads as zeros through the file and holds whatever
+// the disk held before (fallocate on a Classic server whose free space is full of old bytes, #941). The first copy sent that
+// space as zeros, so the compare finds the block different, and no write was made to mark. That is not a missed write: the
+// block is sent, and the tracker stays trusted. A block the first copy did read still counts.
+func TestASpaceGivenOutAfterTheFirstCopyThatDiffersWithoutAMarkDoesNotMakeTheTrackerUntrusted(t *testing.T) {
+	w := newWorld(t, true)
+	m := &changingMapper{used: []guestcopy.Extent{{Offset: 0, Length: 4 * B}}}
+	w.cfg.Mapper = m
+	w.cfg.Disks = func() ([]guestcopy.Disk, error) {
+		return []guestcopy.Disk{
+			{Name: "vdb", Path: w.srcData, Size: 4 * B, Major: 8, Minor: 16},
+			{Name: "vda", Path: w.srcBoot, Size: 8 * B, Major: 8, Minor: 0, Parts: []guestcopy.Partition{{Start: 0, Length: 8 * B, FSType: "ext4", Mount: "/"}}},
+		}, nil
+	}
+	w.start()
+	w.do(guestlink.Command{Op: guestlink.OpFirstCopy, Planned: w.planned()})
+	m.used = []guestcopy.Extent{{Offset: 0, Length: 6 * B}} // two more blocks are in use now
+	w.editSource(w.srcBoot, 5, 91)                          // old bytes under a block that was given out and never written
+	st := w.do(guestlink.Command{Op: guestlink.OpCompare, Planned: w.planned()})
+	// blocks 4 and 5 differ from the zeros the first copy sent for them, and both are sent
+	if st.Error != "" || st.Report.Bytes != 2*B {
+		t.Fatalf("the compare sent %d bytes, want the two blocks that differ: %+v", st.Report.Bytes, st)
+	}
+	if d := st.Report.Disks[0]; d.Tracker != guestlink.TrackerTracking || d.Unmarked != 0 {
+		t.Fatalf("the tracker was blamed for a block that nothing wrote: %+v", d)
+	}
+	boot, _ := os.ReadFile(w.dstBoot)
+	if boot[5*B] != 91 {
+		t.Fatal("the block was not sent")
+	}
+	// that compare read the block, so it is covered from now on
+	w.editSource(w.srcBoot, 5, 92)
+	st = w.do(guestlink.Command{Op: guestlink.OpCompare, Planned: w.planned()})
+	if d := st.Report.Disks[0]; d.Tracker != guestlink.TrackerUntrusted || d.Unmarked != 1 || d.FirstUnmarked != 5 {
+		t.Fatalf("a block the last compare read and nobody marked was not counted: %+v", d)
+	}
+}
+
+func TestABlockTheFirstCopyReadStillCountsWhenOtherSpaceWasGivenOutAfterIt(t *testing.T) {
+	w := newWorld(t, true)
+	m := &changingMapper{used: []guestcopy.Extent{{Offset: 0, Length: 4 * B}}}
+	w.cfg.Mapper = m
+	w.cfg.Disks = func() ([]guestcopy.Disk, error) {
+		return []guestcopy.Disk{
+			{Name: "vdb", Path: w.srcData, Size: 4 * B, Major: 8, Minor: 16},
+			{Name: "vda", Path: w.srcBoot, Size: 8 * B, Major: 8, Minor: 0, Parts: []guestcopy.Partition{{Start: 0, Length: 8 * B, FSType: "ext4", Mount: "/"}}},
+		}, nil
+	}
+	w.start()
+	w.do(guestlink.Command{Op: guestlink.OpFirstCopy, Planned: w.planned()})
+	m.used = []guestcopy.Extent{{Offset: 0, Length: 6 * B}}
+	w.editSource(w.srcBoot, 5, 91)
+	w.editSource(w.srcBoot, 2, 93) // a block the first copy read, changed, never marked
+	st := w.do(guestlink.Command{Op: guestlink.OpCompare, Planned: w.planned()})
+	if d := st.Report.Disks[0]; d.Tracker != guestlink.TrackerUntrusted || d.Unmarked != 1 || d.FirstUnmarked != 2 {
+		t.Fatalf("the missed write on a block of the first copy was not counted alone: %+v", d)
+	}
+	if boot, _ := os.ReadFile(w.dstBoot); boot[2*B] != 93 {
+		t.Fatal("the missed block was not sent")
+	}
+}
+
+// changingMapper lists the used extents of one filesystem, and the test changes the list between commands.
+type changingMapper struct{ used []guestcopy.Extent }
+
+func (m *changingMapper) Used(guestcopy.Partition) ([]guestcopy.Extent, error) {
+	return append([]guestcopy.Extent(nil), m.used...), nil
 }
 
 type usedMapper struct{ used []guestcopy.Extent }
@@ -666,6 +874,23 @@ func TestStopFreezesSendsTheLastBlocksAndPowersOffOnlyAfterTheWorkerConfirmed(t 
 	}
 }
 
+// What the final copy had to say reaches the report of a confirmed stop, so the move's log can show it (#872).
+func TestAConfirmedStopCarriesTheNotesOfItsFinalCopy(t *testing.T) {
+	w := newWorld(t, true)
+	taken := 0
+	w.cfg.FinalNotes = func() []string {
+		taken++
+		return []string{"the final shadow copy failed once and the second try worked"}
+	}
+	w.start()
+	w.do(guestlink.Command{Op: guestlink.OpFirstCopy, Planned: w.planned()})
+	st := w.do(guestlink.Command{Op: guestlink.OpStop, Planned: w.planned(),
+		Stop: &guestlink.StopSettings{Fence: true, Quiesce: true, WatchdogSeconds: 60}})
+	if !st.Report.Final || len(st.Report.Notes) != 1 || !strings.Contains(st.Report.Notes[0], "second try worked") || taken != 1 {
+		t.Fatalf("status %+v, notes taken %d", st, taken)
+	}
+}
+
 func TestAStopThatCannotBeMadeReadyLeavesTheSourceRunningAndReleaseAnswers(t *testing.T) {
 	w := newWorld(t, true)
 	w.fence = &brokenFence{}
@@ -681,6 +906,61 @@ func TestAStopThatCannotBeMadeReadyLeavesTheSourceRunningAndReleaseAnswers(t *te
 	}
 	if rel := w.do(guestlink.Command{Op: guestlink.OpRelease}); rel.Error != "" {
 		t.Fatalf("release %+v", rel)
+	}
+}
+
+// A release that arrives while a stop is held reaches the agent and takes the stop back: the source is thawed, unfenced and not
+// powered off, and the status ends with the stop's own report (#915).
+func TestAReleaseDuringAHeldStopTakesTheStopBack(t *testing.T) {
+	w := newWorld(t, true)
+	w.freeze.hold, w.freeze.entered = make(chan struct{}), make(chan struct{})
+	var unhold sync.Once
+	release := func() { unhold.Do(func() { close(w.freeze.hold) }) }
+	w.start()
+	// registered after start, so it runs before the agent is waited for
+	t.Cleanup(release)
+	w.do(guestlink.Command{Op: guestlink.OpFirstCopy, Planned: w.planned()})
+	if err := w.client.Start(w.ctx, guestlink.Command{Op: guestlink.OpStop, Planned: w.planned(),
+		Stop: &guestlink.StopSettings{Fence: true, Quiesce: true, WatchdogSeconds: 60}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-w.freeze.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stop never reached the freeze")
+	}
+	if err := w.client.Start(w.ctx, guestlink.Command{Op: guestlink.OpRelease}); err != nil {
+		t.Fatalf("a release during a stop was refused: %v", err)
+	}
+	// the answer to the release must not end the stop: the stop is still held in its freeze
+	time.Sleep(300 * time.Millisecond)
+	if st, err := w.client.Status(w.ctx); err != nil || !st.Running {
+		t.Fatalf("the answer to the release ended the stop: %+v %v", st, err)
+	}
+	release()
+	deadline := time.Now().Add(20 * time.Second)
+	var st guestlink.Status
+	for {
+		var err error
+		if st, err = w.client.Status(w.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if !st.Running {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the stop never ended: %+v", st)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !st.Report.Abandoned || st.Report.Final {
+		t.Fatalf("the stop's own report was lost: %+v", st)
+	}
+	if w.power.off != 0 {
+		t.Fatal("the source was powered off after a release")
+	}
+	if f := w.fence.(*fakeFence); f.on != 1 || f.off != 1 || w.freeze.thawed != w.freeze.frozen {
+		t.Fatalf("fence on %d off %d frozen %d thawed %d", f.on, f.off, w.freeze.frozen, w.freeze.thawed)
 	}
 }
 
@@ -812,6 +1092,48 @@ func TestARestartedAgentsFirstPassStartsFromTheLastConfirmedGeneration(t *testin
 	}
 }
 
+// A reboot of the source removes the pinned tracker, so the agent that starts afterwards loads a new one that holds no confirmed
+// pass and has marked nothing of what was written while the server was down. Its first pass reports that, sends nothing, and
+// leaves the compare to the move (#940). A restart of the agent alone keeps the tracker and its confirmed pass.
+func TestAPassAfterARebootReportsTheLostTrackerAndSendsNothing(t *testing.T) {
+	w := newWorld(t, true)
+	w.start()
+	w.do(guestlink.Command{Op: guestlink.OpFirstCopy, Planned: w.planned()})
+	w.editSource(w.srcBoot, 2, 61)
+	w.tracker.mark(0, 2)
+	if st := w.do(guestlink.Command{Op: guestlink.OpPass, Planned: w.planned()}); st.Error != "" || st.Report.TrackerLost {
+		t.Fatalf("pass: %+v", st)
+	}
+	w.restartAgent()
+	if st := w.do(guestlink.Command{Op: guestlink.OpPass, Planned: w.planned()}); st.Error != "" || st.Report.TrackerLost {
+		t.Fatalf("pass after a restart that kept the tracker: %+v", st)
+	}
+	w.tracker.fresh = true // what a tracker loaded after a reboot says
+	w.restartAgent()
+	passes := len(w.tracker.passes)
+	st := w.do(guestlink.Command{Op: guestlink.OpPass, Planned: w.planned()})
+	if st.Error != "" || !st.Report.TrackerLost || st.Report.Bytes != 0 || len(w.tracker.passes) != passes {
+		t.Fatalf("pass after a reboot: %+v", st)
+	}
+	w.do(guestlink.Command{Op: guestlink.OpCompare, Planned: w.planned(), Resync: true})
+	if st := w.do(guestlink.Command{Op: guestlink.OpPass, Planned: w.planned()}); st.Error != "" || st.Report.TrackerLost {
+		t.Fatalf("pass after the compare: %+v", st)
+	}
+}
+
+// A compare of every disk covers what the lost tracker did not mark, so a pass after it does not ask for another (#940).
+func TestAPassAfterTheCompareThatFollowedARebootDoesNotReportTheTrackerLostAgain(t *testing.T) {
+	w := newWorld(t, true)
+	w.start()
+	w.do(guestlink.Command{Op: guestlink.OpFirstCopy, Planned: w.planned()})
+	w.tracker.fresh = true
+	w.restartAgent()
+	w.do(guestlink.Command{Op: guestlink.OpCompare, Planned: w.planned(), Resync: true})
+	if st := w.do(guestlink.Command{Op: guestlink.OpPass, Planned: w.planned()}); st.Error != "" || st.Report.TrackerLost {
+		t.Fatalf("pass after the compare: %+v", st)
+	}
+}
+
 // A first copy starts the move's record again: what an earlier move left with a pinned tracker must not narrow its passes.
 func TestAFirstCopyForgetsTheConfirmedGenerationOfAnEarlierMove(t *testing.T) {
 	w := newWorld(t, true)
@@ -929,5 +1251,104 @@ func TestTheFinalPassListsWithTheMapperOfAFrozenFilesystem(t *testing.T) {
 		Stop: &guestlink.StopSettings{Fence: true, Quiesce: true, WatchdogSeconds: 60}})
 	if st.Error != "" || frozen.calls == 0 || running.calls != before {
 		t.Fatalf("status %+v; frozen mapper called %d times, running mapper %d times during the stop", st, frozen.calls, running.calls-before)
+	}
+}
+
+func TestTheFinalPassReadsFromTheSourcesTheConfigGivesAfterTheyAreMadeAndBeforeTheTrackerCuts(t *testing.T) {
+	w := newWorld(t, true)
+	var events []string
+	shadow := pattern(8, 10)
+	copy(shadow[4*B:5*B], bytes.Repeat([]byte{99}, B)) // the shadow copy's block 4 differs from the live disk's
+	w.cfg.FinalSources = func(ctx context.Context, disks []guestcopy.Disk, raw []io.ReaderAt) ([]io.ReaderAt, func(), error) {
+		w.tracker.mu.Lock()
+		events = append(events, fmt.Sprintf("sources after %d passes", len(w.tracker.passes)))
+		w.tracker.mu.Unlock()
+		if len(disks) != 2 || len(raw) != 2 || disks[0].Size != 8*B {
+			t.Errorf("the config is given the planned disks in plan order and their raw sources: %v %d", disks, len(raw))
+		}
+		return []io.ReaderAt{bytes.NewReader(shadow), raw[1]}, func() {
+			w.tracker.mu.Lock()
+			defer w.tracker.mu.Unlock()
+			events = append(events, fmt.Sprintf("released after %d passes", len(w.tracker.passes)))
+		}, nil
+	}
+	w.start()
+	w.do(guestlink.Command{Op: guestlink.OpFirstCopy, Planned: w.planned()})
+	w.editSource(w.srcBoot, 4, 61)
+	w.tracker.mark(0, 4)
+	st := w.do(guestlink.Command{Op: guestlink.OpStop, Planned: w.planned(),
+		Stop: &guestlink.StopSettings{Fence: true, Quiesce: true, WatchdogSeconds: 60}})
+	if st.Error != "" || !st.Report.Final {
+		t.Fatalf("status %+v", st)
+	}
+	// the first copy cut no generation (the fake tracker counts passes), so the final pass is the only one
+	if want := []string{"sources after 0 passes", "released after 1 passes"}; !reflect.DeepEqual(events, want) {
+		t.Fatalf("the shadow copy is made before the tracker cuts the generation, so every write before the copy is in the pass; got %v", events)
+	}
+	got, err := os.ReadFile(w.dstBoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[4*B] != 99 {
+		t.Fatalf("the changed block came from the live disk (%d), not from the shadow copy", got[4*B])
+	}
+}
+
+func TestAFinalPassThatCannotGetItsSourcesIsAbandonedAndReleasesNothingItNeverHeld(t *testing.T) {
+	w := newWorld(t, true)
+	released := 0
+	w.cfg.FinalSources = func(context.Context, []guestcopy.Disk, []io.ReaderAt) ([]io.ReaderAt, func(), error) {
+		return nil, func() { released++ }, errors.New("no shadow copy")
+	}
+	w.start()
+	w.do(guestlink.Command{Op: guestlink.OpFirstCopy, Planned: w.planned()})
+	st := w.do(guestlink.Command{Op: guestlink.OpStop, Planned: w.planned(),
+		Stop: &guestlink.StopSettings{Fence: true, Quiesce: true, WatchdogSeconds: 60}})
+	if !st.Report.Abandoned || !strings.Contains(st.Report.Error, "no shadow copy") || w.power.off != 0 {
+		t.Fatalf("status %+v power-offs %d", st, w.power.off)
+	}
+	if released != 0 {
+		t.Fatalf("a release was run for sources that were never made")
+	}
+}
+
+func TestAStopIsRefusedBeforeAnythingIsHeldWhenAVolumeHoldsBitLockerData(t *testing.T) {
+	for name, facts := range map[string]guestlink.SystemFacts{
+		"protection on": {BitLocker: []guestlink.BitLockerVolume{{Letter: "E:", State: guestlink.BitLockerOn}}},
+		"suspended":     {BitLocker: []guestlink.BitLockerVolume{{Letter: "E:", State: guestlink.BitLockerSuspended}}},
+		"unreadable":    {BitLockerUnreadable: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, true)
+			w.cfg.System = func() guestlink.SystemFacts { return facts }
+			w.start()
+			w.do(guestlink.Command{Op: guestlink.OpFirstCopy, Planned: w.planned()})
+			st := w.do(guestlink.Command{Op: guestlink.OpStop, Planned: w.planned(),
+				Stop: &guestlink.StopSettings{Fence: true, Quiesce: true, WatchdogSeconds: 60}})
+			if !st.Report.Abandoned || st.Report.Final {
+				t.Fatalf("status %+v", st)
+			}
+			if !strings.Contains(st.Report.Error, "BitLocker") {
+				t.Errorf("the refusal does not say BitLocker: %q", st.Report.Error)
+			}
+			if name != "unreadable" && !strings.Contains(st.Report.Error, "E:") {
+				t.Errorf("the refusal does not name the volume: %q", st.Report.Error)
+			}
+			if f := w.fence.(*fakeFence); f.on != 0 || w.power.off != 0 || w.freeze.frozen != 0 {
+				t.Errorf("something was held before the refusal: fence %d, power-off %d, freezes %d", f.on, w.power.off, w.freeze.frozen)
+			}
+		})
+	}
+}
+
+func TestAStopWithNoBitLockerFactsGoesOnAsBefore(t *testing.T) {
+	w := newWorld(t, true)
+	w.cfg.System = func() guestlink.SystemFacts { return guestlink.SystemFacts{Kernel: "6.8.0"} }
+	w.start()
+	w.do(guestlink.Command{Op: guestlink.OpFirstCopy, Planned: w.planned()})
+	st := w.do(guestlink.Command{Op: guestlink.OpStop, Planned: w.planned(),
+		Stop: &guestlink.StopSettings{Fence: true, Quiesce: true, WatchdogSeconds: 60}})
+	if st.Error != "" || !st.Report.Final {
+		t.Fatalf("status %+v", st)
 	}
 }

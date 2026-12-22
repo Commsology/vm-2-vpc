@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // sshVPC is the fake VPC that can also read security group rules: SSHAdmitted answers admit (or err) and remembers

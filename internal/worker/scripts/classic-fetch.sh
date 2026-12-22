@@ -12,7 +12,12 @@ set -euo pipefail
 # in front of this script).
 #
 # PAIRS is "<source>:<target>:<boot>" triples in the script text, such as "csrc0:vdb:1 csrc2:vdc:0", where boot is 1 for the
-# guest's boot disk and 0 for any other; nothing in it is a secret. The fetch uses no password and no key. CL_STATE,
+# guest's boot disk, 2 for any disk written onto a bare metal drive (every gap of the disk is zeroed) and 0 for any other. 3 and
+# 4 are the boot disk on a bare metal drive that is made smaller when it does not fit (4 when the drive must also keep room for
+# the EFI partition): the reader makes a smaller copy of the disk in the state folder (classic.image.<n>), checks that it fits
+# before anything is written to the drive, and the copy then reads that image; the disk's size from then on is the drive's.
+# Its exit codes 10 to 14 (not ext4, layout, no fit, scratch space, tool failed) end the fetch with the same code;
+# nothing in it is a secret. The fetch uses no password and no key. CL_STATE,
 # CL_DEV_DIR, CL_FILE_TARGETS (1 lets a target be a plain file) and READER (the v2v-reader program) are for the tests, which
 # run this script off the worker.
 umask 077
@@ -39,14 +44,14 @@ for p in ${PAIRS:-}; do
   case "$rest" in *:*) boot=${rest#*:} ;; esac
   case "$src" in csrc[0-9] | csrc[0-9][0-9] | csrc[0-9][0-9][0-9]) ;; *) fail "unexpected source name" ;; esac
   case "$dst" in '' | *[!a-z0-9]*) fail "unexpected target name" ;; esac
-  case "$boot" in 0 | 1) ;; *) fail "unexpected boot flag" ;; esac
+  case "$boot" in 0 | 1 | 2 | 3 | 4) ;; *) fail "unexpected boot flag" ;; esac
   [ -b "$devdir/$src" ] || [ "${CL_FILE_TARGETS:-}" = 1 ] || fail "the source $src is not a block device on the worker, so nothing was written"
   [ -b "$devdir/$dst" ] || [ "${CL_FILE_TARGETS:-}" = 1 ] || fail "the target $dst ($devdir/$dst) is not a block device, so nothing was written"
   pairs="$pairs$src $dst $boot
 "
 done
 [ -n "$pairs" ] || fail "no disks were given"
-rm -f "$state/classic.exit" "$state/classic.log" "$state/classic.progress" "$state/classic.disks" "$state/classic.cleared" "$state"/classic.extents.*
+rm -f "$state/classic.exit" "$state/classic.log" "$state/classic.progress" "$state/classic.disks" "$state/classic.cleared" "$state"/classic.extents.* "$state"/classic.image.*
 printf '%s' "$pairs" > "$state/classic.pairs"
 
 # The run script is a quoted heredoc: nothing in it is expanded here.
@@ -74,21 +79,27 @@ done <<< "$pairs"
 progress "write 0 $sizes"
 
 # Every disk is checked and listed first, so that the progress total is the bytes that will be written.
-total=0 n=0 counts=()
+total=0 n=0 counts=() copysrc=() sizes_after=()
 while IFS=' ' read -r src dst boot; do
   [ -n "$src" ] || continue
   srcsize=$(size "$src")
   dstsize=$(size "$dst")
   if [ "${srcsize:-0}" -le 0 ]; then echo "the source $src cannot be read"; finish 5; fi
-  if [ "${dstsize:-0}" -gt 0 ] && [ "$srcsize" -gt "$dstsize" ]; then
+  if [ "${dstsize:-0}" -gt 0 ] && [ "$srcsize" -gt "$dstsize" ] && [ "$boot" != 3 ] && [ "$boot" != 4 ]; then
     echo "the source $src is $srcsize bytes and its target $dst holds $dstsize"
     finish 7
   fi
   head -c 4096 "$devdir/$src" > /dev/null 2>&1 || { echo "the source $src cannot be read"; finish 5; }
-  listed=$("$reader" classic-list "$devdir/$src" "$boot" "$state/classic.extents.$n")
+  copysrc[n]="$devdir/$src" sizes_after[n]=$srcsize
+  case "$boot" in
+    3 | 4) listed=$("$reader" classic-list "$devdir/$src" "$boot" "$state/classic.extents.$n" "$dstsize" "$state/classic.image.$n") ;;
+    *) listed=$("$reader" classic-list "$devdir/$src" "$boot" "$state/classic.extents.$n") ;;
+  esac
   rc=$?
   if [ "$rc" -eq 5 ]; then echo "the source $src cannot be read"; finish 5; fi
+  if [ "$rc" -ge 10 ] && [ "$rc" -le 14 ]; then finish "$rc"; fi
   if [ "$rc" -ne 0 ]; then echo "could not list the blocks of $src to copy (exit $rc)"; finish 6; fi
+  case "$listed" in *" shrunk") copysrc[n]="$state/classic.image.$n" sizes_after[n]=$dstsize ;; esac
   bytes=${listed%% *}
   case "$bytes" in '' | *[!0-9]*) echo "the list of $src gave no byte count: $listed"; finish 6 ;; esac
   echo "$src: $bytes of its $srcsize bytes will be written (${listed#* })"
@@ -102,13 +113,15 @@ progress "write 0 $total"
 while IFS=' ' read -r src dst boot; do
   [ -n "$src" ] || continue
   srcsize=$(size "$src")
-  "$reader" classic-copy "$devdir/$src" "$devdir/$dst" "$boot" "$state/classic.extents.$n" "$state/classic.progress" "$written" "$total"
+  "$reader" classic-copy "${copysrc[n]}" "$devdir/$dst" "$boot" "$state/classic.extents.$n" "$state/classic.progress" "$written" "$total"
   rc=$?
   case "$rc" in
     0) ;;
     5) echo "the source $src cannot be read"; finish 5 ;;
     *) echo "could not write $src onto $dst (exit $rc)"; finish 6 ;;
   esac
+  rm -f "$state/classic.image.$n"
+  srcsize=${sizes_after[n]}
   # the target may be larger than the disk: what lies after the disk is cleared before anything reads it
   cleared=$(clear_tail "$devdir/$dst" "$srcsize") || { echo "could not clear what lies after the disk on $dst"; finish 6; }
   written=$((written + counts[n]))

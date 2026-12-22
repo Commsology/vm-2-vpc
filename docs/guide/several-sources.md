@@ -167,6 +167,14 @@ ssh ubuntu@<control_vsi_ip> sudo journalctl -u v2vd -n 50
 
 Two names for one address are allowed, with a warning. They share one set of limits, because they are one server.
 
+## See which IBM Cloud account a Classic source reads
+
+Two Classic sources can read two different IBM Cloud accounts, and the source's name may not say which. `v2vd` asks the Classic API once for the account number and company name that each Classic source's API key belongs to, and keeps the answer until the key changes.
+
+- In the web interface, **Sources** has an **Account** column. For a Classic source it shows the account number with the company name under it. For a source of any other kind it shows **Not applicable**. When the account cannot be read, the column shows why, and nothing else about the source is affected.
+- On **Plan a move**, choose a Classic virtual server or Classic bare metal server. The list is headed with the source and its account, for example `Classic virtual servers in source acct-b, account 7654321 (Beta Ltd)`. When there is more than one Classic source, **Source name** stays above the list, and the heading changes when you choose another source.
+- In the API, `GET /api/v1/sources` has an `account` object (`id` and `name`, or `note`) on each Classic source, and the Classic list answers (`/classic/virtual-servers/list` and `/classic/bare-metal-servers/list`) carry the same object.
+
 ## Limits with several sources
 
 Each source address has limits of its own, and the total does not grow:
@@ -198,7 +206,7 @@ To give the first vCenter a name of your own, add it to `sources` with the same 
 - A batch with an entry for that source is refused whole, and the refusal names every such entry. Remove those entries and start the rest, or wait for the source to answer.
 - A move already running on another source goes on, and can be cancelled.
 
-`v2v sources list` and `GET /api/v1/sources` show each source's last check.
+`v2v sources list` and `GET /api/v1/sources` show each source's last check. When a source reads a Classic account, `v2v sources list` adds an ACCOUNT column that gives the account number and name that its API key reads, or the reason `v2vd` could not read it. The column is empty for other kinds, and is left out when no source has an account (with `--local`, which reads no account). `v2v sources list -o json` has the same `account` field as the API.
 
 ## Change sources while moves run
 

@@ -3,23 +3,26 @@ package engine
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classic"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestpush"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/warm"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/classic"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestpush"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/hyperv"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/warm"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
-// An agent move (spec docs/specs/2026-12-04-warm-agent.md, 7.1 and 8.4) is a warm move of a Classic server whose disks are
+// An agent move (the warm-agent spec, 7.1 and 8.4) is a warm move of a Classic server whose disks are
 // read by an agent inside the guest: the worker runs a receiver that the agent dials, the agent copies the used blocks and
 // then streams the blocks that changed, and the source is stopped by a final pass that the cutover (task #525) carries out.
 // The catch-up rule, the abandon rule and the switchover requests are the warm move's; the pass source is the agent.
@@ -41,6 +44,16 @@ var agentSteps = &stepSet{finish: stepWFinish, confirm: stepWConfirm,
 	order: []string{stepPlan, stepWorker, stepVolumes, stepAttach, stepAgentInstall, stepAgentFirstCopy, stepAgentStream, stepAgentCatchUp, stepAgentFinalPass,
 		stepWConvert, stepWDetach, stepWVSI, stepWConfirm, stepWFinish}}
 
+// agentBMSteps are an agent move's steps onto a bare metal server (D467): the server is ordered and run from RAM in the place of
+// the volumes and their attach, the first copy is followed by the after-first-copy checks of a bare metal move, and the
+// restart takes the place of the detach and the new virtual server. The stream, the catch-up and the final pass are the agent
+// move's. The steps fall back from the final pass on, as the agent move's do, and the server is stopped and kept, or deleted,
+// before the source is powered on (bmCouldRunGuest).
+var agentBMSteps = &stepSet{finish: stepWFinish, confirm: stepWConfirm,
+	fallback: map[string]bool{stepAgentFinalPass: true, stepWConvert: true, stepWBMRestart: true, stepWConfirm: true},
+	order: []string{stepPlan, stepBMOrder, stepBMRAM, stepAgentInstall, stepAgentFirstCopy, stepAgentStream, stepAgentCatchUp, stepAgentFinalPass,
+		stepWConvert, stepWBMRestart, stepWConfirm, stepWFinish}}
+
 const (
 	// agentPort is the port the worker's receiver listens on (spec 8.3).
 	agentPort = 9443
@@ -60,6 +73,9 @@ type AgentReceiver struct {
 	Port   int
 	// Disks are the devices to write, in plan order: disk n of the agent's frames is Disks[n].
 	Disks []AgentDisk
+	// KeepTails is for a bare metal server: what lies after each disk on its drive was discarded before the first copy, and zeroing
+	// a drive of hundreds of gigabytes through the worker would take the most of an hour of the stop, so it is left alone.
+	KeepTails bool
 	// Rehash is for a worker that replaced a lost one: the volumes hold what the lost worker confirmed, its hash files are
 	// gone, and the receiver reads each volume to its size and hashes every block before it admits the agent (spec 11).
 	Rehash bool
@@ -127,11 +143,24 @@ type AgentFileStore interface {
 }
 
 // agent is whether this run is an agent move.
-func (r *run) agent() bool { return r.sd == agentSteps }
+func (r *run) agent() bool { return r.sd == agentSteps || r.sd == agentBMSteps }
 
 func (r *run) executeAgent(p plan.Plan) error {
+	if r.bareMetal() {
+		return r.executeAgentBM(p)
+	}
 	if err := r.runSteps(p, []stepDef{{stepPlan, r.stepPlanAgent}, {stepWorker, r.stepWorker}, {stepVolumes, r.stepVolumes},
 		{stepAttach, r.stepAttach}, {stepAgentInstall, r.stepAgentInstall}, {stepAgentFirstCopy, r.stepAgentFirstCopy}}); err != nil {
+		return err
+	}
+	return r.agentFrom(p)
+}
+
+// executeAgentBM runs the steps of an agent move onto a bare metal server to the first copy and its checks, then the passes and
+// the stop (agentFrom).
+func (r *run) executeAgentBM(p plan.Plan) error {
+	if err := r.runSteps(p, []stepDef{{stepPlan, r.stepPlanAgent}, {stepBMOrder, r.stepBMOrder}, {stepBMRAM, r.stepBMRAM},
+		{stepAgentInstall, r.stepAgentInstall}, {stepAgentFirstCopy, r.stepAgentFirstCopyBM}}); err != nil {
 		return err
 	}
 	return r.agentFrom(p)
@@ -159,6 +188,9 @@ func (r *run) agentFrom(p plan.Plan) error {
 			break
 		}
 	}
+	if r.bareMetal() {
+		return r.runSteps(p, r.checkedBefore([]stepDef{{stepWConvert, r.stepBMConvert}, {stepWBMRestart, r.stepBMRestart}, {stepWConfirm, r.stepBMConfirmWarm}}))
+	}
 	return r.runSteps(p, r.checkedBefore([]stepDef{{stepWConvert, r.stepConvert}, {stepWDetach, r.stepDetach}, {stepWVSI, r.stepVSI}, {stepWConfirm, r.stepConfirmWarm}}))
 }
 
@@ -179,14 +211,24 @@ func (r *run) stepPlanAgent(p plan.Plan) error {
 	if p.Mode != plan.ModeWarm {
 		return help.Errorf("move-needs-warm")
 	}
-	if p.Classic == nil {
+	if p.Target.IsBareMetal() && agentSystem(p) == systemWindows {
+		return help.Errorf("plan-agent-bare-metal-target")
+	}
+	if p.IsMachine() {
+		if p.Machine == nil {
+			return help.Errorf("plan-no-machine")
+		}
+	} else if p.Classic == nil {
 		return help.Errorf("plan-no-classic")
 	}
-	c, err := r.classicSource()
-	if err != nil {
-		return err
-	}
-	if len(d.GuestLinux) == 0 {
+	if agentSystem(p) == systemWindows {
+		if _, err := r.agentBinary(p); err != nil {
+			return err
+		}
+		if _, err := winRMPin(p); err != nil {
+			return err
+		}
+	} else if len(d.GuestLinux) == 0 {
 		return help.Errorf("guest-agent-not-embedded", "the engine was given none")
 	}
 	if len(d.Reader) == 0 {
@@ -198,8 +240,26 @@ func (r *run) stepPlanAgent(p plan.Plan) error {
 	if _, ok := d.VPC.(vpc.PortOpener); !ok {
 		return help.Errorf("agent-port-rule-unsupported")
 	}
-	if p.Guest.IsWindows() || p.Guest.OSSystem == "windows-server" {
-		return help.Errorf("plan-agent-windows-not-built")
+	if !p.IsMachine() {
+		if err := r.checkClassicRunning(p); err != nil {
+			return err
+		}
+	}
+	if p.Target.IsBareMetal() {
+		if err := r.bmEngineReady(); err != nil {
+			return err
+		}
+		return r.checkBMTarget(p)
+	}
+	return r.checkPlanBody(p)
+}
+
+// checkClassicRunning is step 1's look at the Classic server: it must be running and as the plan describes it, and the root
+// password must be readable (read to prove it is there, and dropped at once).
+func (r *run) checkClassicRunning(p plan.Plan) error {
+	c, err := r.classicSource()
+	if err != nil {
+		return err
 	}
 	kind := classicKind(p)
 	srv, err := c.API.Describe(r.ctx, kind, p.Classic.ID)
@@ -213,11 +273,43 @@ func (r *run) stepPlanAgent(p plan.Plan) error {
 		return help.Errorf("plan-vm-changed", p.VM.Name, reason)
 	}
 	pw, err := c.API.RootPassword(r.ctx, kind, p.Classic.ID)
-	clear(pw)
+	defer clear(pw)
+	if err != nil || agentSystem(p) != systemWindows {
+		return err
+	}
+	r.hideSecrets(string(pw))
+	return r.checkNoLeftover(p, pw)
+}
+
+// leftoverLookLimit is the longest step 1 waits to look at a Windows server for the leftover of a removed agent.
+const leftoverLookLimit = 30 * time.Second
+
+// checkNoLeftover refuses a Windows server that holds the leftover of a removed agent (its program file and no ledger) at step 1,
+// before the worker and the volumes are made, as the install at step 5 would refuse it five minutes later (#910, #917). The look
+// is made from this process, which may not reach the server's WinRM port, as the worker does; a look that cannot be made, or
+// that fails for any reason, refuses nothing, and step 5 checks as before. The one exception is a server that is reached and
+// shows another certificate than the plan's fingerprint: that is refused here (#930).
+func (r *run) checkNoLeftover(p plan.Plan, pw []byte) error {
+	ctx, cancel := context.WithTimeout(r.ctx, leftoverLookLimit)
+	defer cancel()
+	cert, err := winRMPin(p)
 	if err != nil {
 		return err
 	}
-	return r.checkPlanBody(p)
+	left, err := r.e.d.WindowsLeftover(ctx, agentAddr(p), cert, append([]byte(nil), pw...))
+	if help.CodeOf(err) == "agent-certificate-mismatch" {
+		// the server was reached and shows another certificate than the plan's fingerprint: the move would fail at step 5, after the
+		// worker and the volumes are made, so it ends here (#930); nothing, no password included, was sent to that certificate
+		return help.Errorf("agent-windows-cert-wrong", net.JoinHostPort(p.Classic.PrivateIP, winRMPort), guestpush.WinRMCertificateCommand)
+	}
+	if err != nil {
+		r.logf("move %s: the server was not looked at for the leftover of a removed agent (%v); step 5 checks again", r.id, err)
+		return nil
+	}
+	if left {
+		return help.Errorf("agent-leftover-needs-restart", p.VM.Name, guestpush.WindowsInstalledPath)
+	}
+	return nil
 }
 
 // Step 5 of an agent move: the worker's receiver, the per-move file made with the worker's address and the certificate
@@ -235,39 +327,113 @@ func (r *run) installAgent(p plan.Plan, rehash bool) error {
 	if err != nil {
 		return err
 	}
-	c, err := r.classicSource()
-	if err != nil {
-		return err
-	}
 	var disks []AgentDisk
 	for _, dk := range p.Disks {
-		disks = append(disks, AgentDisk{Device: r.targets[dk.Name].Name, SkipZeros: dk.Role != plan.RoleBoot, Size: uint64(dk.SizeBytes)})
+		disks = append(disks, AgentDisk{Device: r.targets[dk.Name].Name, SkipZeros: dk.Role != plan.RoleBoot && !r.bareMetal(), Size: uint64(dk.SizeBytes)})
 	}
 	// the worker of a Classic move has no reader on it (no vCenter), and the receiver is the same binary
 	if err := aw.Upload(r.ctx, readerPath, bytes.NewReader(d.Reader), 0o755); err != nil {
 		return err
 	}
 	r.agentReceiverLive = true
-	fingerprint, err := aw.StartAgentReceiver(r.ctx, AgentReceiver{MoveID: r.id, Port: agentPort, Disks: disks, Rehash: rehash})
+	fingerprint, err := aw.StartAgentReceiver(r.ctx, AgentReceiver{MoveID: r.id, Port: agentPort, Disks: disks, KeepTails: r.bareMetal(), Rehash: rehash})
 	if err != nil {
 		return err
 	}
 	if err := r.openAgentPort(p); err != nil {
 		return err
 	}
-	file, err := guestpush.Build(d.GuestLinux, guestpush.Params{MoveID: r.id, WorkerAddr: net.JoinHostPort(r.worker.PrimaryIP, strconv.Itoa(agentPort)),
-		WorkerFingerprint: fingerprint, Streams: agentStreams, Now: d.Now(), Valid: agentCertValid})
+	file, err := r.agentFile(p, fingerprint)
 	if err != nil {
 		return err
 	}
 	if err := aw.AllowAgent(r.ctx, file.ClientFingerprint); err != nil {
 		return err
 	}
-	if d.AgentFiles != nil {
-		r.agentFileKept = true
-		if err := d.AgentFiles.Put(r.id, "linux", file.Data); err != nil {
-			return err
-		}
+	if err := r.keepAgentFile(p, file.Data); err != nil {
+		return err
+	}
+	if p.IsMachine() {
+		// the tool holds no login to a machine (D369): the file waits in the store for the customer to run it
+		r.note(help.New("note-machine-waiting-for-agent", p.VM.Name, guestpush.CustomerInstallLinux))
+	} else if err := r.pushAgentToClassic(p, aw, file.Data, rehash); err != nil {
+		return err
+	}
+	wait := d.Timeouts.Unreachable
+	if err := aw.WaitAgent(r.ctx, wait); err != nil {
+		r.logf("move %s: the agent did not connect: %v", r.id, err)
+		return help.Errorf("agent-not-connected", wait, agentPort)
+	}
+	r.agentDialled = true
+	return nil
+}
+
+// The two systems an agent runs on. A Windows guest is one the plan says is Windows by its family or its system.
+const (
+	systemLinux   = "linux"
+	systemWindows = "windows"
+	// winRMPort is the port of WinRM over HTTPS, which a Windows server answers on its private address (spec 8.2).
+	winRMPort = "5986"
+	// winAdmin is the one user the tool logs in as on a Windows server: the one Classic records the password of.
+	winAdmin = "Administrator"
+)
+
+// agentSystem is the system of the agent a plan needs: its file, its way of being pushed and the commands the customer is told.
+func agentSystem(p plan.Plan) string {
+	if p.Guest.IsWindows() || p.Guest.OSSystem == "windows-server" {
+		return systemWindows
+	}
+	return systemLinux
+}
+
+// agentFile builds the move's per-move file from the binary of the plan's system. A binary that is missing, or that is not a
+// Windows executable for a Windows guest, refuses the move before any byte is sent (D429).
+func (r *run) agentFile(p plan.Plan, workerFingerprint string) (guestpush.File, error) {
+	d := r.e.d
+	binary, err := r.agentBinary(p)
+	if err != nil {
+		return guestpush.File{}, err
+	}
+	return guestpush.Build(binary, guestpush.Params{MoveID: r.id, WorkerAddr: net.JoinHostPort(r.worker.PrimaryIP, strconv.Itoa(agentPort)),
+		WorkerFingerprint: workerFingerprint, Streams: agentStreams, Now: d.Now(), Valid: agentCertValid})
+}
+
+// agentBinary is the agent for the plan's system. A Windows one that is missing, or is not a Windows executable, refuses the move.
+func (r *run) agentBinary(p plan.Plan) ([]byte, error) {
+	d := r.e.d
+	if agentSystem(p) != systemWindows {
+		return d.GuestLinux, nil
+	}
+	switch {
+	case len(d.GuestWindows) == 0:
+		return nil, help.Errorf("guest-agent-not-embedded", "the engine was given no agent for Windows")
+	case !bytes.HasPrefix(d.GuestWindows, []byte("MZ")):
+		return nil, help.Errorf("guest-agent-not-embedded", "the agent for Windows is not a Windows executable")
+	}
+	return d.GuestWindows, nil
+}
+
+// keepAgentFile puts the per-move file in the store for the customer-run install, under the plan's system. The run removes it at
+// the end whatever the outcome.
+func (r *run) keepAgentFile(p plan.Plan, data []byte) error {
+	if r.e.d.AgentFiles == nil {
+		return nil
+	}
+	r.agentFileKept = true
+	return r.e.d.AgentFiles.Put(r.id, agentSystem(p), data)
+}
+
+// pushAgentToClassic puts the per-move file on a Classic server with the password Classic records, read for this one
+// login: over SSH for a Linux server, over WinRM HTTPS for a Windows one. A server that refuses the password is a warning and
+// not an error: the file stays in the store for the customer.
+func (r *run) pushAgentToClassic(p plan.Plan, aw AgentWorker, data []byte, rehash bool) error {
+	if agentSystem(p) == systemWindows {
+		return r.pushAgentToWindows(p, aw, data, rehash)
+	}
+	d := r.e.d
+	c, err := r.classicSource()
+	if err != nil {
+		return err
 	}
 	pw, err := c.API.RootPassword(r.ctx, classicKind(p), p.Classic.ID)
 	if err != nil {
@@ -278,7 +444,7 @@ func (r *run) installAgent(p plan.Plan, rehash bool) error {
 	if in := r.agentInstall(); rehash && in != nil {
 		push.HostKey = in.HostKey
 	}
-	res, err := d.PushAgent(r.ctx, push, file.Data)
+	res, err := d.PushAgent(r.ctx, push, data)
 	switch {
 	case err == nil:
 		r.setAgentInstall(store.AgentInstall{Installed: true, HostKey: res.HostKey})
@@ -287,13 +453,63 @@ func (r *run) installAgent(p plan.Plan, rehash bool) error {
 	default:
 		return err
 	}
-	wait := d.Timeouts.Unreachable
-	if err := aw.WaitAgent(r.ctx, wait); err != nil {
-		r.logf("move %s: the agent did not connect: %v", r.id, err)
-		return help.Errorf("agent-not-connected", wait, agentPort)
-	}
-	r.agentDialled = true
 	return nil
+}
+
+// pushAgentToWindows is the Windows push of a Classic server (D429, D457). Every login pins a certificate fingerprint that came
+// from outside the network path: the one the customer read at the server and put in the plan, which the first push records, or
+// the recorded one for a push to a replaced worker. The tool never reads a fingerprint from the server it is about to log in to,
+// and a move with none given is refused before the password is read.
+func (r *run) pushAgentToWindows(p plan.Plan, aw AgentWorker, data []byte, rehash bool) error {
+	d := r.e.d
+	c, err := r.classicSource()
+	if err != nil {
+		return err
+	}
+	addr := net.JoinHostPort(p.Classic.PrivateIP, winRMPort)
+	cert := ""
+	if in := r.agentInstall(); rehash && in != nil {
+		cert = in.CertSHA256
+	}
+	if cert == "" {
+		if cert, err = winRMPin(p); err != nil {
+			return err
+		}
+	}
+	pw, err := c.API.RootPassword(r.ctx, classicKind(p), p.Classic.ID)
+	if err != nil {
+		return err
+	}
+	r.hideSecrets(string(pw))
+	_, err = d.PushWindowsAgent(r.ctx, guestpush.WinRMConfig{Addr: addr, Dial: guestpush.NetworkDialer(r.ctx, aw.DialThrough), Username: winAdmin,
+		Password: pw, CertSHA256: cert}, data)
+	switch {
+	case err == nil:
+		r.setAgentInstall(store.AgentInstall{Installed: true, CertSHA256: cert})
+	case help.CodeOf(err) == "agent-login-refused":
+		r.warn(help.FromError(err))
+	default:
+		return err
+	}
+	return nil
+}
+
+// winRMPin is the fingerprint the customer gave in the plan for the WinRM certificate of a Windows server, as 64 lower-case hex
+// digits. A plan with none, or one that is not 64 hex digits, is refused with the command that prints it on the server.
+func winRMPin(p plan.Plan) (string, error) {
+	pin, err := hyperv.ParsePin(p.AgentSettings().WinRMCertSHA256)
+	if err != nil {
+		return "", help.Errorf("agent-windows-cert-needed", net.JoinHostPort(p.Classic.PrivateIP, winRMPort), guestpush.WinRMCertificateCommand)
+	}
+	return pin, nil
+}
+
+// customerUninstall is the one command the customer runs to remove the agent from a server of the plan's system.
+func customerUninstall(p plan.Plan) string {
+	if agentSystem(p) == systemWindows {
+		return guestpush.CustomerUninstallWindows
+	}
+	return guestpush.CustomerUninstallLinux
 }
 
 // checkAgentSystem is the start of step 6. The agent is the first to see the system it runs on, so this is where the plan's
@@ -375,6 +591,19 @@ func (r *run) stepAgentFirstCopy(p plan.Plan) error {
 	return nil
 }
 
+// stepAgentFirstCopyBM is step 6 of an agent move onto a bare metal server: the range past each disk is discarded on the server,
+// then the first copy, then the after-first-copy checks and the driver fetch. The discard finishes first, so it never meets a
+// block the agent writes; the receiver is idle while the checks read the drives (one command runs at a time).
+func (r *run) stepAgentFirstCopyBM(p plan.Plan) error {
+	if err := r.bm.w.DiscardPast(r.ctx, r.bm.srv, p.Disks, bmDisks(p)); err != nil && r.ctx.Err() == nil {
+		r.warn(help.New("bm-discard-failed", r.bmServerName(p), err))
+	}
+	if err := r.stepAgentFirstCopy(p); err != nil {
+		return err
+	}
+	return r.stepBMCheck(p)
+}
+
 // plannedSizes is the size in bytes of each disk of the plan, in plan order.
 func plannedSizes(p plan.Plan) []uint64 {
 	planned := make([]uint64, len(p.Disks))
@@ -399,8 +628,26 @@ func passRate(rep guestlink.Report, keep float64) float64 {
 // agentCommand runs one command on the agent and waits until it ends, keeping the agent's report as the move's progress at
 // every look. A cancel request ends the wait. A worker that stays silent for Timeouts.Unreachable fails the command.
 func (r *run) agentCommand(cmd guestlink.Command) (guestlink.Report, error) {
+	restarts := 0
 	for {
 		rep, err := r.agentCommandOnce(cmd)
+		if agentLinkEnded(err) && restarts < agentMaxRestarts {
+			// The agent was killed or restarted and keeps its state in files; it dials in again within seconds. What the command
+			// had done is not known, so, as after a replaced worker, a compare finds what differs and sends that (#881, D443).
+			restarts++
+			r.warn(help.New("agent-restarted", restarts, agentMaxRestarts))
+			wait := r.e.d.Timeouts.Unreachable
+			aw, werr := r.agentWorker()
+			if werr == nil {
+				werr = aw.WaitAgent(r.ctx, wait)
+			}
+			if werr != nil {
+				r.logf("move %s: the agent did not dial in again: %v", r.id, werr)
+				return rep, help.Errorf("agent-not-connected", wait, agentPort)
+			}
+			cmd = guestlink.Command{Op: guestlink.OpCompare, Resync: true}
+			continue
+		}
 		if help.CodeOf(err) != "worker-silent" {
 			return rep, err
 		}
@@ -408,13 +655,22 @@ func (r *run) agentCommand(cmd guestlink.Command) (guestlink.Report, error) {
 			return rep, rerr
 		}
 		// What the lost worker had confirmed is on the volumes and nothing else knows it, and the agent restarted with the
-		// new file, so the command is not run again as it was: a compare finds what differs and sends that (spec 11).
-		cmd = guestlink.Command{Op: guestlink.OpCompare}
+		// new file, so the command is not run again as it was: a compare finds what differs and sends that (spec 11). The
+		// differences are what the lost worker had not received, so that compare does not check the tracker (D441).
+		cmd = guestlink.Command{Op: guestlink.OpCompare, Resync: true}
 	}
+}
+
+// agentLinkEnded is whether err is a command that ended because the agent dropped its control link.
+func agentLinkEnded(err error) bool {
+	return help.CodeOf(err) == "agent-command-failed" && strings.Contains(err.Error(), guestlink.LinkEnded)
 }
 
 // agentMaxReplacements is how many lost workers one move replaces before it gives up.
 const agentMaxReplacements = 2
+
+// agentMaxRestarts is how many times one move waits for an agent that dropped its control link and dialled in again.
+const agentMaxRestarts = 3
 
 // replaceAgentWorker takes over from a worker that stayed silent, when VPC says that worker is gone or no longer running
 // (spec 11). A worker that VPC still reports running is not replaced: it may only be slow, and the volumes cannot be attached
@@ -423,7 +679,9 @@ const agentMaxReplacements = 2
 // cause when the worker is not replaced.
 func (r *run) replaceAgentWorker(cause error) error {
 	d := r.e.d
-	if r.agentReplaced >= agentMaxReplacements || r.worker.ID == "" {
+	// a bare metal move's worker holds the server's drives through its own connections, which a new worker would have to make again
+	// while the server's guest-side state is unknown: the move ends instead, and the source keeps running (D470)
+	if r.bareMetal() || r.agentReplaced >= agentMaxReplacements || r.worker.ID == "" {
 		return cause
 	}
 	inst, err := d.VPC.GetInstance(r.ctx, r.worker.ID)
@@ -545,12 +803,21 @@ func (r *run) agentPass(p plan.Plan) (guestlink.Report, error) {
 	if err != nil {
 		return rep, err
 	}
+	if rep.TrackerLost {
+		// The server was rebooted, which removed the pinned tracker; what was written since is marked by nothing, so every disk
+		// is compared at once, and the tracker is not checked against what the reboot wrote (#940, D461).
+		r.warn(help.New("agent-tracker-lost"))
+		if rep, err = r.agentCommand(guestlink.Command{Op: guestlink.OpCompare, Resync: true}); err != nil {
+			return rep, err
+		}
+	}
 	r.recordAgentPass(p, r.warmState().Passes+1, start, rep)
 	r.setWarm(func(w *store.Warm) {
 		w.Passes++
 		w.PassSeq = rep.Pass
 		w.LastRate = passRate(rep, w.LastRate)
 		w.LastTook = rep.Took
+		noteWholeDiskTook(w, rep.Took)
 		w.NextPassAt = start.Add(r.agentInterval(p)).UTC()
 	})
 	return rep, nil
@@ -601,19 +868,19 @@ func (r *run) agentStream(p plan.Plan) error {
 			}
 			rep, err := r.agentCommand(guestlink.Command{Op: guestlink.OpCompare})
 			if err != nil {
-				if r.agentFatal(err) {
-					return err
+				if end := r.agentPassEnds(p, err); end != nil {
+					return end
 				}
 				r.endSwitchover(err)
 				continue
 			}
-			r.setWarm(func(w *store.Warm) { w.Checked, w.LastTook = true, rep.Took })
+			r.setWarm(func(w *store.Warm) { w.Checked, w.LastTook = true, rep.Took; noteWholeDiskTook(w, rep.Took) })
 			return nil
 		}
 		start := r.e.d.Now()
 		if _, err := r.agentPass(p); err != nil {
-			if r.agentFatal(err) {
-				return err
+			if end := r.agentPassEnds(p, err); end != nil {
+				return end
 			}
 			next := start.Add(r.agentInterval(p)).UTC()
 			r.warn(help.New("agent-pass-skipped", start.UTC().Format(time.RFC3339), err, next.Format(time.RFC3339)))
@@ -665,6 +932,9 @@ func (r *run) agentCatchUp(p plan.Plan) (bool, error) {
 		switch decision {
 		case warm.MakePass:
 			if _, err := r.agentPass(p); err != nil {
+				if end := r.agentPassEnds(p, err); end != nil {
+					return false, end
+				}
 				return false, r.endSwitchoverOr(err)
 			}
 			made++
@@ -676,6 +946,13 @@ func (r *run) agentCatchUp(p plan.Plan) (bool, error) {
 			r.logf("move %s: switchover abandoned after %d catch-up passes", r.id, made)
 			return false, nil
 		default:
+			if r.bareMetal() {
+				// the guest may have installed a newer kernel since the check: its driver packages are fetched again, while the
+				// source still runs
+				if ok, err := r.bmKernelUnchanged(p); err != nil || !ok {
+					return false, err
+				}
+			}
 			// the last catch-up has decided to stop the source; the hook runs before it is stopped, and its failure ends the move
 			// with the source still running
 			if err := r.hookBefore(p, pointBeforeStop); err != nil {
@@ -698,6 +975,40 @@ func wholeDiskReads(disks []store.AgentDisk) []string {
 	return names
 }
 
+// noteWholeDiskTook keeps the longest pass or compare that read whole disks. The last pass can be short (the first one after
+// the agent restarted), while the final pass reads whole disks again and takes as long as the longest did (#885).
+func noteWholeDiskTook(w *store.Warm, took time.Duration) {
+	if len(wholeDiskReads(w.Agent)) > 0 && took > w.LongestWholeTook {
+		w.LongestWholeTook = took
+	}
+}
+
+// finalPassPlan is the plan with the watchdog the stop needs. A final pass that reads whole disks takes about as long as the
+// last pass did, and the agent thaws and unfences the source, which abandons the switchover, when the watchdog runs out
+// first (#885, D442). So the watchdog is at least one and a half times the longest such pass of the move plus a minute,
+// rounded up to whole minutes.
+// The plan's own settings are not changed.
+func (r *run) finalPassPlan(p plan.Plan) plan.Plan {
+	w := r.warmState()
+	longest := w.LongestWholeTook
+	if len(wholeDiskReads(w.Agent)) > 0 {
+		longest = max(longest, w.LastTook)
+	}
+	if longest <= 0 {
+		return p
+	}
+	need := longest*3/2 + time.Minute
+	minutes := int((need + time.Minute - 1) / time.Minute)
+	a := p.AgentSettings()
+	if minutes <= a.WatchdogMinutes {
+		return p
+	}
+	r.warn(help.New("agent-watchdog-raised", int(longest.Seconds()), minutesText(time.Duration(a.WatchdogMinutes)*time.Minute), minutesText(time.Duration(minutes)*time.Minute)))
+	a.WatchdogMinutes = minutes
+	p.Agent = &a
+	return p
+}
+
 // Step 9 of an agent move: "final pass requested". The engine records that it is about to stop the source, so a
 // fall-back from here puts the server back, and asks the cutover to do it. A Stop that returns agent-switchover-abandoned
 // left the source running, so the stop is forgotten and the switchover is abandoned; any other error is the step's, and
@@ -710,52 +1021,68 @@ func (r *run) agentFinalPassRequested(p plan.Plan) (abandoned bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	p = r.finalPassPlan(p)
 	started := d.Now().UTC()
-	r.setClassicStop(store.ClassicStop{Method: stopPending, Started: started})
+	if !p.IsMachine() {
+		r.setClassicStop(store.ClassicStop{Method: stopPending, Started: started})
+	}
 	r.setWarm(func(w *store.Warm) { w.Stop = &store.Stop{Started: started, Method: stopPending} })
 	limit := time.Duration(p.AgentSettings().WatchdogMinutes)*time.Minute + stopMargin
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), limit)
 	defer cancel()
-	if err := d.AgentCutover.Stop(ctx, aw, p); err != nil {
+	// A cancel request that arrives while the final pass runs ends the pass and thaws the source (#909); a stop that was already
+	// confirmed cannot be taken back. The release below runs with a context of its own.
+	ctx, cancelStop := context.WithCancel(ctx)
+	defer cancelStop()
+	cancelSeen := r.watchCancelRequest(ctx, cancelStop)
+	err = d.AgentCutover.Stop(ctx, aw, p)
+	if cancelSeen() && err != nil {
+		err = help.Wrap("move-cancelled", context.Canceled)
+	}
+	if err != nil {
 		// the release has a context of its own: a stop that used up its own would leave the source frozen
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(r.ctx), d.Timeouts.Tidy)
 		defer rcancel()
-		if rerr := d.AgentCutover.Release(rctx, aw); rerr != nil {
-			if help.CodeOf(err) == "agent-final-pass-silent" {
-				// the stop waited out the watchdog, so the agent has thawed the server by itself (#658)
-				r.warn(help.New("agent-release-unconfirmed", p.VM.Name, rerr, minutesText(time.Duration(p.AgentSettings().WatchdogMinutes)*time.Minute)))
-			} else {
-				r.warn(help.New("agent-release-failed", p.VM.Name, rerr))
+		rerr := d.AgentCutover.Release(rctx, aw)
+		if help.CodeOf(rerr) == "agent-stop-confirmed" {
+			// the stop was confirmed while the tool gave up its wait, a cancel's or a lost report's: the agent shuts the server
+			// down and that cannot be taken back, so the move goes on as for a confirmed stop (#915). A fall-back then waits
+			// for the server to halt, powers it on and takes the agent off it, as for a cancel after the confirmation.
+			r.logf("move %s: the final pass was confirmed while the tool was not waiting for it (%v); the source is being shut down", r.id, err)
+			err = nil
+		} else {
+			if rerr != nil {
+				if help.CodeOf(err) == "agent-final-pass-silent" {
+					// the stop waited out the watchdog, so the agent has thawed the server by itself (#658)
+					r.warn(help.New("agent-release-unconfirmed", p.VM.Name, rerr, minutesText(time.Duration(p.AgentSettings().WatchdogMinutes)*time.Minute)))
+				} else {
+					r.warn(help.New("agent-release-failed", p.VM.Name, rerr))
+				}
 			}
+			if !isAbandon(err) {
+				return false, err
+			}
+			r.mu.Lock()
+			r.rec.ClassicStop = nil
+			r.mu.Unlock()
+			r.setWarm(func(w *store.Warm) { w.Stop = nil })
+			r.warn(help.FromError(err))
+			r.abandonSwitchover()
+			return true, nil
 		}
-		if !isAbandon(err) {
+	}
+	if ok, _ := d.Store.Request(r.id, "cancel"); ok {
+		r.noteShutDownBeforeCancel(p)
+	}
+	pctx, pcancel := context.WithTimeout(context.WithoutCancel(r.ctx), 2*r.sourceStopWait()+time.Minute)
+	defer pcancel()
+	r.logAgentFinalNotes(pctx, aw)
+	// a machine has no API to power it off through: the agent powered it off as it confirmed (D369)
+	if !p.IsMachine() {
+		if err := r.stopClassicAfterAgent(pctx, p, started); err != nil {
 			return false, err
 		}
-		r.mu.Lock()
-		r.rec.ClassicStop = nil
-		r.mu.Unlock()
-		r.setWarm(func(w *store.Warm) { w.Stop = nil })
-		r.warn(help.FromError(err))
-		r.abandonSwitchover()
-		return true, nil
 	}
-	// The agent powered the source off as it confirmed, but Classic kept reporting a server running after its guest powered
-	// itself off, so the tool always powers it off through the API (spec 7.1 step 5). A failure falls back: the confirmed
-	// source is never thawed, and Classic powers it on again.
-	c, err := r.classicSource()
-	if err != nil {
-		return false, err
-	}
-	wait := d.Timeouts.SourceStop
-	if wait <= 0 {
-		wait = 10 * time.Minute
-	}
-	pctx, pcancel := context.WithTimeout(context.WithoutCancel(r.ctx), 2*wait+time.Minute)
-	defer pcancel()
-	if err := r.stopClassicServer(pctx, c, classicKind(p), p.Classic.ID, p.VM.Name, wait); err != nil {
-		return false, err
-	}
-	r.setClassicStop(store.ClassicStop{Method: stopStopped, Started: started})
 	r.setWarm(func(w *store.Warm) {
 		st := *w.Stop
 		st.Method = "agent"
@@ -778,6 +1105,73 @@ func (r *run) agentFinalPassRequested(p plan.Plan) (abandoned bool, err error) {
 		r.logf("move %s: the receiver's port rule was not removed yet, the tidy-up tries again: %v", r.id, err)
 	}
 	return false, nil
+}
+
+// noteShutDownBeforeCancel says, once, that a cancel found the source already shut down by the confirmed final pass. It is
+// said where the cancel is seen: at the end of step 9, or, for one that came later, when the move falls back (#916).
+func (r *run) noteShutDownBeforeCancel(p plan.Plan) {
+	if r.shutDownNoted {
+		return
+	}
+	r.shutDownNoted = true
+	r.note(help.New("note-cancel-after-final-pass", p.VM.Name))
+}
+
+// logAgentFinalNotes writes what the agent said about the confirmed final pass (a retry of the final shadow copy, #872) in the
+// move's log. The agent keeps its own log on the source, which is gone when the move ends or cannot be read when the source is
+// off. A status that cannot be read says nothing: the stop was confirmed either way.
+func (r *run) logAgentFinalNotes(ctx context.Context, aw AgentWorker) {
+	st, err := aw.AgentStatus(ctx)
+	if err != nil {
+		return
+	}
+	for _, n := range st.Report.Notes {
+		r.logf("move %s: the agent says of the final pass: %s", r.id, n)
+	}
+}
+
+// watchCancelRequest looks for a cancel request every requestPoll until ctx ends. When it finds one it calls stop, and the
+// function it returns then says true.
+func (r *run) watchCancelRequest(ctx context.Context, stop context.CancelFunc) (seen func() bool) {
+	var found atomic.Bool
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-r.e.d.After(requestPoll):
+			}
+			if help.CodeOf(r.cancelRequested()) == "move-cancelled" {
+				found.Store(true)
+				stop()
+				return
+			}
+		}
+	}()
+	return found.Load
+}
+
+// sourceStopWait is how long a stop of the source may take.
+func (r *run) sourceStopWait() time.Duration {
+	if wait := r.e.d.Timeouts.SourceStop; wait > 0 {
+		return wait
+	}
+	return 10 * time.Minute
+}
+
+// stopClassicAfterAgent: the agent powered the source off as it confirmed, but Classic kept reporting a server running after
+// its guest powered itself off, so the tool always powers it off through the API (spec 7.1 step 5). A failure falls back: the
+// confirmed source is never thawed, and Classic powers it on again.
+func (r *run) stopClassicAfterAgent(ctx context.Context, p plan.Plan, started time.Time) error {
+	c, err := r.classicSource()
+	if err != nil {
+		return err
+	}
+	if err := r.stopClassicServer(ctx, c, classicKind(p), p.Classic.ID, p.VM.Name, r.sourceStopWait()); err != nil {
+		return err
+	}
+	r.setClassicStop(store.ClassicStop{Method: stopStopped, Started: started})
+	return nil
 }
 
 // dropAgent is part of the finish step, and runs on every exit. It stops the worker's receiver, takes the agent off the source
@@ -811,49 +1205,77 @@ func (r *run) dropAgent() {
 		}
 	}
 	p := r.curPlan()
+	if p.IsMachine() {
+		// the tool never logged in to the machine, so it cannot take the agent off: the customer does, and is told
+		r.note(help.New("note-machine-agent-left", p.VM.Name, guestpush.CustomerUninstallLinux))
+		return
+	}
 	if p.Classic == nil {
 		return
 	}
-	addr := net.JoinHostPort(p.Classic.PrivateIP, "22")
+	addr := agentAddr(p)
 	in := r.agentInstall()
 	switch {
 	case r.agentSourceOff:
-		r.note(help.New("note-agent-left-on-stopped-source", p.VM.Name, guestpush.CustomerUninstallLinux))
+		r.note(help.New("note-agent-left-on-stopped-source", p.VM.Name, customerUninstall(p)))
 	case in == nil || !in.Installed:
 		if r.agentDialled {
-			r.warn(help.New("agent-uninstall-failed", addr, "the customer installed it, so the tool holds no pinned login to remove it", guestpush.CustomerUninstallLinux))
+			r.warn(help.New("agent-uninstall-failed", addr, "the customer installed it, so the tool holds no pinned login to remove it", customerUninstall(p)))
 		}
-	case aw == nil:
-		r.warn(help.New("agent-uninstall-failed", addr, "the move has no worker to reach the server through", guestpush.CustomerUninstallLinux))
+	case aw == nil && !r.workerDeleted:
+		r.warn(help.New("agent-uninstall-failed", addr, "the move has no worker to reach the server through", customerUninstall(p)))
 	default:
-		r.uninstallAgent(ctx, aw, p, addr, in.HostKey)
+		r.uninstallAgent(ctx, aw, p, addr, *in)
 	}
 }
 
-// uninstallAgent logs in with the password Classic records, read again for this login, and runs the agent's uninstall.
-func (r *run) uninstallAgent(ctx context.Context, aw AgentWorker, p plan.Plan, addr, hostKey string) {
+// agentAddr is the address the tool logs in to on a Classic server: SSH on a Linux server, WinRM HTTPS on a Windows one.
+func agentAddr(p plan.Plan) string {
+	if agentSystem(p) == systemWindows {
+		return net.JoinHostPort(p.Classic.PrivateIP, winRMPort)
+	}
+	return net.JoinHostPort(p.Classic.PrivateIP, "22")
+}
+
+// uninstallAgent logs in with the password Classic records, read again for this login, and runs the agent's uninstall. The login
+// pins what the first one recorded: the SSH host key, or the certificate of a Windows server.
+func (r *run) uninstallAgent(ctx context.Context, aw AgentWorker, p plan.Plan, addr string, in store.AgentInstall) {
 	d := r.e.d
 	c := d.Classic
 	if c == nil || c.API == nil {
-		r.warn(help.New("agent-uninstall-failed", addr, "no Classic account is set in this control process to read the password", guestpush.CustomerUninstallLinux))
+		r.warn(help.New("agent-uninstall-failed", addr, "no Classic account is set in this control process to read the password", customerUninstall(p)))
 		return
 	}
 	pw, err := c.API.RootPassword(ctx, classicKind(p), p.Classic.ID)
 	if err != nil {
-		r.warn(help.New("agent-uninstall-failed", addr, "the password could not be read: "+err.Error(), guestpush.CustomerUninstallLinux))
+		r.warn(help.New("agent-uninstall-failed", addr, "the password could not be read: "+err.Error(), customerUninstall(p)))
 		return
 	}
 	defer clear(pw)
 	r.hideSecrets(string(pw))
+	// the worker is deleted in step 9, so a fall-back after it has no worker to go through: the login is made straight from
+	// the control process (a nil dialer), which the server answers once its agent has started and lifted the fence
+	var dial guestpush.Dialer
+	var winDial func(network, addr string) (net.Conn, error)
+	if !r.workerDeleted {
+		dial, winDial = aw.DialThrough, guestpush.NetworkDialer(ctx, aw.DialThrough)
+	}
 	began := d.Now()
 	for {
-		out, err := d.UninstallAgent(ctx, guestpush.SSHConfig{Addr: addr, Dial: aw.DialThrough, Password: append([]byte(nil), pw...), HostKey: hostKey})
+		var out string
+		var err error
+		if agentSystem(p) == systemWindows {
+			out, err = d.UninstallWindowsAgent(ctx, guestpush.WinRMConfig{Addr: addr, Dial: winDial, Username: winAdmin,
+				Password: append([]byte(nil), pw...), CertSHA256: in.CertSHA256})
+		} else {
+			out, err = d.UninstallAgent(ctx, guestpush.SSHConfig{Addr: addr, Dial: dial, Password: append([]byte(nil), pw...), HostKey: in.HostKey})
+		}
 		if err == nil {
 			r.note(help.New("note-agent-removed", addr, out))
 			return
 		}
 		if d.Now().Sub(began) > d.Timeouts.Unreachable || ctx.Err() != nil {
-			r.warn(help.New("agent-uninstall-failed", addr, err.Error(), guestpush.CustomerUninstallLinux))
+			r.warn(help.New("agent-uninstall-failed", addr, err.Error(), customerUninstall(p)))
 			return
 		}
 		select {
@@ -925,6 +1347,18 @@ func agentPortGroups(p plan.Plan) []string {
 	return p.Target.SecurityGroups
 }
 
+// agentSourceAddr is the address the agent's traffic reaches the worker from: a Classic server's private address, or the
+// address the machine plan names.
+func agentSourceAddr(p plan.Plan) string {
+	if p.IsMachine() && p.Machine != nil {
+		return p.Machine.Address
+	}
+	if p.Classic != nil {
+		return p.Classic.PrivateIP
+	}
+	return ""
+}
+
 // openAgentPort lets the source's address, and no other, reach the receiver's port (spec 8.3). The rule goes into the first
 // security group of the worker and is recorded in the ledger before it is made, so a move that stops leaves a row for the
 // tidy-up. A rule that was there before is left alone and never removed.
@@ -939,9 +1373,10 @@ func (r *run) openAgentPort(p plan.Plan) error {
 	if err := r.led.Plan(agentPortRuleType, r.agentPortRuleName(), "admits the agent's source address to the receiver's port on the worker, removed when the source is stopped or the move ends"); err != nil {
 		return err
 	}
-	o, err := po.OpenPort(r.ctx, p.Target.VPC, agentPortGroups(p), agentPort, p.Classic.PrivateIP)
+	from := agentSourceAddr(p)
+	o, err := po.OpenPort(r.ctx, p.Target.VPC, agentPortGroups(p), agentPort, from)
 	if err != nil {
-		return help.Errorf("agent-port-rule-failed", p.Classic.PrivateIP, agentPort, err)
+		return help.Errorf("agent-port-rule-failed", from, agentPort, err)
 	}
 	if !o.Created {
 		return r.led.Mark(agentPortRuleType, r.agentPortRuleName(), store.EntryKept, "the rule was there before the move: left in place, never removed")
@@ -972,6 +1407,19 @@ func (r *run) deleteAgentPort(ctx context.Context, e store.Entry) error {
 		return help.Errorf("agent-port-rule-unsupported")
 	}
 	return po.ClosePort(ctx, vpc.OpenedPort{GroupID: group, RuleID: rule})
+}
+
+// agentPassEnds is what ends the move when a pass or a compare failed with err, or nil when the pass is skipped. Besides a fatal
+// error, a bare metal move ends when its server stopped answering: a server that restarted has lost the drives' connections and
+// the stock image is back on it, so the worker's record of what each block holds is wrong, and no later pass can be trusted (D470).
+func (r *run) agentPassEnds(p plan.Plan, err error) error {
+	if r.agentFatal(err) {
+		return err
+	}
+	if r.bareMetal() && errors.Is(r.bm.w.CheckDrives(r.ctx, r.bm.srv), worker.ErrServerUnreachable) {
+		return help.Errorf("bm-server-lost-copying", r.bmServerName(p), err)
+	}
+	return nil
 }
 
 // agentFatal is fatal for an agent move: also a worker that stayed silent and was not replaced, because a pass cannot be

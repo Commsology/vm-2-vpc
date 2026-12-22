@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestos"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/reader"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/source"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestos"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/reader"
+	"github.com/neil1taylor/vm-2-vpc/internal/source"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // The steps of a cold move onto a bare metal server (spec 3.6). Step names are stored in records, so these have their
@@ -78,16 +78,27 @@ var bmOCPVSteps = &stepSet{finish: stepBMFinish, confirm: stepBMConfirm,
 	fallback: map[string]bool{stepBMStop: true, stepBMExport: true, stepBMFetch: true, stepBMColdCheck: true, stepBMConvertN: true, stepBMRestart: true, stepBMConfirm: true},
 	order:    []string{stepPlan, stepBMOrder, stepBMRAM, stepBMStop, stepBMExport, stepBMFetch, stepBMColdCheck, stepBMConvertN, stepBMRestart, stepBMConfirm, stepBMFinish}}
 
+// bmClassicSteps are a Classic server's steps onto a bare metal server: the Hyper-V move's, with the server's stop made by
+// starting its rescue system, the one login to that system in the place of a share, and the disks fetched from it. The server
+// comes first for the same reason (spec 19): the Classic server runs until the stop. A failure from the stop to the convert
+// step falls back only once the tool has started to stop the server (fallsBack), and the fall-back deletes the new server and
+// ends rescue; a failure at the restart or confirm step keeps the new server, stopped, and ends rescue too (conclude).
+var bmClassicSteps = &stepSet{finish: stepBMFinish, confirm: stepBMConfirm,
+	fallback: map[string]bool{stepBMStop: true, stepClassicLogin: true, stepBMFetch: true, stepBMColdCheck: true, stepBMConvertN: true, stepBMRestart: true, stepBMConfirm: true},
+	order:    []string{stepPlan, stepBMOrder, stepBMRAM, stepBMStop, stepClassicLogin, stepBMFetch, stepBMColdCheck, stepBMConvertN, stepBMRestart, stepBMConfirm, stepBMFinish}}
+
 // bmColdStepsOf is the cold bare metal step set of a plan: by the plan's source kind, because the failure code asks what
 // the source needs put back.
 func bmColdStepsOf(p plan.Plan) *stepSet {
 	switch p.SourceKind() {
-	case plan.SourceOVA:
+	case plan.SourceOVA, plan.SourceImage:
 		return bmOVASteps
 	case plan.SourceHyperV:
 		return bmHyperVSteps
 	case plan.SourceOCPV:
 		return bmOCPVSteps
+	case plan.SourceClassicVSI, plan.SourceClassicBM:
+		return bmClassicSteps
 	}
 	return bmColdSteps
 }
@@ -105,6 +116,7 @@ type bmWorker interface {
 	RemoteDrives
 	BareMetalChecker
 	DriverFetcher
+	UEFIFetcher
 }
 
 // bmRun is the state of a bare metal move: the server, the worker as one that reaches its drives, and the console.
@@ -131,10 +143,17 @@ func bareMetalMove(p plan.Plan) bool {
 
 // bareMetal is whether this run moves onto a bare metal server, cold or warm.
 func (r *run) bareMetal() bool {
-	return r.sd == bmColdSteps || r.sd == bmOVASteps || r.sd == bmHyperVSteps || r.sd == bmOCPVSteps || r.sd == bmWarmSteps
+	return r.sd == bmColdSteps || r.sd == bmOVASteps || r.sd == bmHyperVSteps || r.sd == bmOCPVSteps || r.sd == bmClassicSteps || r.sd == bmWarmSteps || r.sd == agentBMSteps
 }
 
 func (r *run) bmStepList() []stepDef {
+	if r.classic() {
+		return []stepDef{
+			{stepPlan, r.stepBMPlanClassic}, {stepBMOrder, r.stepBMOrder}, {stepBMRAM, r.stepBMRAM}, {stepBMStop, r.stepStopClassic},
+			{stepClassicLogin, r.stepClassicLogin}, {stepBMFetch, r.stepBMFetch}, {stepBMColdCheck, r.stepBMCheck}, {stepBMConvertN, r.stepBMConvert},
+			{stepBMRestart, r.stepBMRestart}, {stepBMConfirm, r.stepBMConfirm},
+		}
+	}
 	if r.ocpv() {
 		return []stepDef{
 			{stepPlan, r.stepBMPlanOCPV}, {stepBMOrder, r.stepBMOrder}, {stepBMRAM, r.stepBMRAM}, {stepBMStop, r.stepStopOCPV},
@@ -251,7 +270,8 @@ func (r *run) stepBMPlanOVA(p plan.Plan) error {
 	if p.Mode != plan.ModeCold {
 		return help.Errorf("move-needs-cold")
 	}
-	if p.OVA == nil {
+	link := p.FileLink()
+	if link == nil {
 		return help.Errorf("plan-no-ova")
 	}
 	for _, dk := range p.Disks {
@@ -262,7 +282,7 @@ func (r *run) stepBMPlanOVA(p plan.Plan) error {
 	if err := r.bmEngineReady(); err != nil {
 		return err
 	}
-	if _, err := r.e.d.ResolveOVA(r.ctx, p.OVA.URL); err != nil {
+	if _, err := r.e.d.ResolveOVA(r.ctx, link.URL); err != nil {
 		return err
 	}
 	return r.checkBMTarget(p)
@@ -287,6 +307,19 @@ func (r *run) stepBMPlanOCPV(p plan.Plan) error {
 		return err
 	}
 	if err := r.checkOCPVVM(p); err != nil {
+		return err
+	}
+	return r.checkBMTarget(p)
+}
+
+// stepBMPlanClassic is step 1 of a Classic move onto a bare metal server: the server as Classic reports it now against the plan
+// and the rescue login's prerequisites (checkClassicServer), then the bare metal checks of checkBMTarget. Nothing on the Classic
+// server is changed.
+func (r *run) stepBMPlanClassic(p plan.Plan) error {
+	if err := r.bmEngineReady(); err != nil {
+		return err
+	}
+	if err := r.checkClassicServer(p); err != nil {
 		return err
 	}
 	return r.checkBMTarget(p)
@@ -472,6 +505,11 @@ func (r *run) stepBMFetch(p plan.Plan) error {
 	}
 	fetch := func() error { return r.fetchOVA(p) }
 	switch {
+	case r.classic():
+		// the Classic disks stay attached to the worker through every try: a server that restarted needs only its own drives
+		// again, and a rescue login cannot be made twice
+		fetch = func() error { return r.fetchClassic(p) }
+		defer r.dropClassic()
 	case r.hyperv():
 		fetch = func() error { return r.fetchHyperV(p) }
 	case r.ocpv():
@@ -492,12 +530,12 @@ func (r *run) stepBMCopy(p plan.Plan) error {
 // server restarted (bmRestarted).
 func (r *run) copyUntilNoRestart(p plan.Plan, copy func() error) error {
 	for {
-		err := r.discardWhile(p, copy)
+		loss, err := r.untilServerLostCopying(func() error { return r.discardWhile(p, copy) })
 		if err == nil {
 			r.reinitOver()
 			return nil
 		}
-		restarted, rerr := r.bmRestarted(p, err)
+		restarted, rerr := r.bmRestartedAfter(p, err, loss)
 		if !restarted {
 			return err
 		}
@@ -529,9 +567,24 @@ func (r *run) discardWhile(p plan.Plan, copy func() error) error {
 // copies every disk again (spec 3.5, D123); a second one is bm-server-restarted-again. A cancelled move did not
 // restart.
 func (r *run) bmRestarted(p plan.Plan, err error) (bool, error) {
-	if r.ctx.Err() != nil || !r.serverStoppedAnswering() {
+	return r.bmRestartedAfter(p, err, nil)
+}
+
+// bmRestartedAfter is bmRestarted for a copy that the check of untilServerLostCopying may have ended: loss is what that
+// check saw, and the server is not looked at again. A nil loss means the copy failed by itself, and the server is looked
+// at. Either way the move log gets a line saying what was seen (#750).
+func (r *run) bmRestartedAfter(p plan.Plan, err error, loss *bmLoss) (bool, error) {
+	if r.ctx.Err() != nil {
 		return false, nil
 	}
+	if loss == nil {
+		stopped, look := r.serverStoppedAnswering()
+		if !stopped {
+			return false, nil
+		}
+		loss = &bmLoss{look: look}
+	}
+	r.logLoss(err, loss)
 	name := r.bmServerName(p)
 	r.mu.Lock()
 	again := r.rec.BareMetal != nil && r.rec.BareMetal.RestartedDuringCopy
@@ -569,6 +622,8 @@ func (r *run) restartedCode() string {
 		return "bm-server-restarted-source-stopped"
 	case r.ova():
 		return "bm-server-restarted-no-source"
+	case r.classic():
+		return "bm-server-restarted-source-stopped"
 	case r.warm():
 		return "bm-server-restarted"
 	}
@@ -579,26 +634,129 @@ func (r *run) restartedCode() string {
 // connection before it stops answering SSH, so a check that finds the drives or the agent down, or could not run, is
 // repeated each poll for Timeouts.Unreachable; the server has stopped answering when any look finds no SSH answer. A
 // check that finds everything reachable, or only the drives down while SSH answers for the whole time, does not (#413).
-func (r *run) serverStoppedAnswering() bool {
+func (r *run) serverStoppedAnswering() (bool, error) {
 	d := r.e.d
 	deadline := time.Now().Add(d.Timeouts.Unreachable)
 	for {
-		err := r.bm.w.CheckDrives(r.ctx, r.bm.srv)
+		err := r.lookAtServer(r.ctx)
 		if err == nil {
-			return false
+			return false, nil
 		}
 		if errors.Is(err, worker.ErrServerUnreachable) {
-			return true
+			return true, err
 		}
 		if time.Now().After(deadline) {
-			return false
+			return false, nil
 		}
 		select {
 		case <-r.ctx.Done():
-			return false
+			return false, nil
 		case <-time.After(d.Timeouts.Poll):
 		}
 	}
+}
+
+// The check of a server during the copy (#750, D353). A server lost during the copy is noticed in 70 seconds at worst:
+// a look every bmWatchEvery, each look given bmLookTimeout, and bmLostLooks looks in a row that find no SSH answer. The
+// worst case is a loss just after a good look: 15 + 20 + 15 + 20 = 70 seconds. The copy's own failure (the SSH forward
+// after 60 seconds, qemu-nbd after 30 more, then the reader's poll, then a look that waits 20 seconds to connect) comes
+// after 125 seconds or more, and a reader that hangs never fails.
+const (
+	bmWatchEvery  = 15 * time.Second
+	bmLookTimeout = 20 * time.Second
+	bmLostLooks   = 2
+)
+
+// bmLoss is what the check saw when it ended a copy, or what the look after a failed copy saw: the look's error and the
+// server's status in VPC (empty until it is read).
+type bmLoss struct {
+	look   error
+	status string
+}
+
+// lookAtServer is one CheckDrives look, ended after bmLookTimeout. A look that was ended and not answered counts as a
+// server that does not answer SSH: the look is an SSH connection, and one that is up but silent is cut only after 60
+// seconds by its keepalives.
+func (r *run) lookAtServer(ctx context.Context) error {
+	look, cancel := context.WithTimeout(ctx, bmLookTimeout)
+	defer cancel()
+	err := r.bm.w.CheckDrives(look, r.bm.srv)
+	if err != nil && ctx.Err() == nil && look.Err() != nil {
+		return help.Errorf("bm-look-timed-out", worker.ErrServerUnreachable, bmLookTimeout)
+	}
+	return err
+}
+
+// untilServerLostCopying runs step, a copy that reads and writes the server's drives, and ends it when the server does
+// not answer SSH for bmLostLooks looks in a row. A read of a lost server's drive has no request timeout, so without the
+// check a copy runs on until its reader or the worker gives up. The step's calls get a context that the check ends. The
+// loss is nil when the check did not end the step.
+func (r *run) untilServerLostCopying(step func() error) (*bmLoss, error) {
+	d := r.e.d
+	parent := r.ctx
+	ctx, cancel := context.WithCancel(parent)
+	var loss *bmLoss
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		down := 0
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-d.LossAfter(bmWatchEvery):
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			err := r.lookAtServer(ctx)
+			if !errors.Is(err, worker.ErrServerUnreachable) {
+				down = 0
+				continue
+			}
+			if down++; down < bmLostLooks {
+				continue
+			}
+			loss = &bmLoss{look: err, status: r.vpcStatus(parent)}
+			cancel()
+			return
+		}
+	}()
+	r.ctx = ctx
+	err := step()
+	r.ctx = parent
+	cancel()
+	<-watched
+	if err == nil {
+		// the step finished as the check ended it: its work is whole
+		return nil, nil
+	}
+	return loss, err
+}
+
+// vpcStatus is the server's status in VPC, or why it could not be read, for the move log.
+func (r *run) vpcStatus(ctx context.Context) string {
+	look, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	s, err := r.e.d.BareMetal.GetBareMetal(look, r.bm.id)
+	if err != nil {
+		return "not read (" + err.Error() + ")"
+	}
+	return s.Status
+}
+
+// logLoss writes the move log line for a server lost during the copy (the log adds the time): the copy's error, what the
+// SSH look saw, and the server's status in VPC.
+func (r *run) logLoss(copyErr error, loss *bmLoss) {
+	status := loss.status
+	if status == "" {
+		status = r.vpcStatus(r.ctx)
+	}
+	conn := "copy connection lost (" + copyErr.Error() + ")"
+	if errors.Is(copyErr, context.Canceled) {
+		conn = "copy connection still open, ended by the check"
+	}
+	r.logf("move %s: server lost during the copy: %s; SSH down (%v); VPC status %s", r.id, conn, loss.look, status)
 }
 
 // The stages of a reinitialize after a server restart, saved in BareMetalRecord.Reinit as each is reached, so a v2vd
@@ -752,12 +910,20 @@ func (r *run) checkAndFetch(p plan.Plan, devs []string, root string) error {
 	if err != nil {
 		return err
 	}
+	if facts.ESPTypeWrong {
+		r.note(help.New("note-bm-efi-type-wrong"))
+	}
 	drv, err := fetchBareMetalDriver(r.ctx, r.bm.w, p, devs, root, facts, d.PackageMirrors)
+	if err != nil {
+		return err
+	}
+	uefi, err := fetchBareMetalUEFI(r.ctx, r.bm.w, p, devs, root, facts, d.PackageMirrors)
 	if err != nil {
 		return err
 	}
 	r.mu.Lock()
 	recordDriver(&r.rec, drv)
+	recordUEFI(&r.rec, uefi)
 	if r.rec.BareMetal == nil {
 		r.rec.BareMetal = &store.BareMetalRecord{}
 	}
@@ -772,7 +938,14 @@ func (r *run) checkAndFetch(p plan.Plan, devs []string, root string) error {
 // move converts (spec 3.6 step 6).
 func (r *run) stepBMConvert(p plan.Plan) error {
 	return r.untilServerLost(p, func() error {
-		if err := r.bm.w.WriteHead(r.ctx, r.bm.srv); err != nil {
+		r.mu.Lock()
+		converting := uefiFromRecord(r.rec) != nil
+		r.mu.Unlock()
+		write := r.bm.w.WriteHead
+		if converting {
+			write = r.bm.w.WriteHeadConvertingToUEFI
+		}
+		if err := write(r.ctx, r.bm.srv); err != nil {
 			return err
 		}
 		return r.stepConvert(p)
@@ -846,11 +1019,17 @@ func (r *run) bmAfterConversion(p plan.Plan, devs []string) error {
 	}
 	r.mu.Lock()
 	drv := driverFromRecord(r.rec)
+	uefi := uefiFromRecord(r.rec)
 	r.mu.Unlock()
-	msgs, err := r.wk.FixGuest(r.ctx, devs[0], worker.GuestFix{ResetRegistration: r.resetRegistration, Root: g.Root, BareMetal: true, Driver: drv})
+	msgs, err := r.wk.FixGuest(r.ctx, devs[0], worker.GuestFix{ResetRegistration: r.resetRegistration, Root: g.Root, BareMetal: true, Driver: drv, UEFI: uefi})
 	r.report(msgs)
 	if err != nil {
 		return err
+	}
+	if uefi != nil {
+		if err := verifyBareMetalUEFI(r.ctx, r.bm.w, devs, g.Root); err != nil {
+			return err
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -941,6 +1120,9 @@ func (r *run) stepBMConfirm(p plan.Plan) error {
 		return err
 	}
 	r.hookAfter(r.ctx, p, pointAfterAnswer, stepBMConfirm, "hook-failed-after-answer")
+	if r.classic() {
+		r.powerOffClassicSource(p)
+	}
 	return nil
 }
 

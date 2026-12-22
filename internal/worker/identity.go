@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // Disk identity. VBR presents each backup disk with a new MBR disk signature or new GPT disk and

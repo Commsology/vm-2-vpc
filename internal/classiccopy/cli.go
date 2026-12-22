@@ -25,7 +25,13 @@ func sizeOf(f *os.File) (uint64, error) {
 // List plans the copy of the source device src and saves the extents to out. A source that cannot be opened or sized is a
 // *ReadError; everything else that goes wrong while listing makes the list the whole disk (see Plan). fsck is what checks the
 // copy afterwards; when it is not available, ext4 partitions are read whole.
-func List(src string, boot bool, out string, fsck Fsck, logf func(string)) (Listing, error) {
+func List(src string, zeroing Zeroing, out string, fsck Fsck, logf func(string)) (Listing, error) {
+	return ListUpTo(src, 0, zeroing, out, fsck, logf)
+}
+
+// ListUpTo is List for a source of which only the first limit bytes are the disk, as a shrunk copy of a boot disk is: its file
+// is as long as the old disk, and the bytes after the drive's size are not part of the new one. A limit of 0 is the whole file.
+func ListUpTo(src string, limit uint64, zeroing Zeroing, out string, fsck Fsck, logf func(string)) (Listing, error) {
 	f, err := os.Open(src)
 	if err != nil {
 		return Listing{}, &ReadError{err}
@@ -35,11 +41,14 @@ func List(src string, boot bool, out string, fsck Fsck, logf func(string)) (List
 	if err != nil {
 		return Listing{}, &ReadError{err}
 	}
+	if limit > 0 {
+		size = min(size, limit)
+	}
 	list, whole, report := Plan(src, f, size, fsck.Available(), logf)
 	if err := WriteExtents(out, list); err != nil {
 		return Listing{}, err
 	}
-	copied, zeroed := Split(Steps(list, size, boot))
+	copied, zeroed := Split(Steps(list, size, zeroing))
 	total := copied + zeroed
 	report.Source, report.WillWrite, report.WillCopy, report.WillZero = filepath.Base(src), total, copied, zeroed
 	if err := WriteReport(out+ReportSuffix, report); err != nil {
@@ -51,7 +60,7 @@ func List(src string, boot bool, out string, fsck Fsck, logf func(string)) (List
 // Run copies the extents saved in extentsFile from src to dst and writes "write <before+done> <total>" to progressFile, at
 // most once a second and at the end. dst is not truncated: bytes outside the steps stay as they were. Then each ext4
 // partition that was copied by its list is checked with fsck; one that is not clean is copied whole, and logf says why.
-func Run(src, dst string, boot bool, extentsFile, progressFile string, before, total uint64, fsck Fsck, logf func(string)) error {
+func Run(src, dst string, zeroing Zeroing, extentsFile, progressFile string, before, total uint64, fsck Fsck, logf func(string)) error {
 	list, err := ReadExtents(extentsFile)
 	if err != nil {
 		return err
@@ -70,13 +79,18 @@ func Run(src, dst string, boot bool, extentsFile, progressFile string, before, t
 		return &WriteError{err}
 	}
 	defer out.Close()
+	// A shrunk copy of a boot disk is a file as long as the old disk, and only the drive's length of it is the new disk. A
+	// source that is not longer than its target is the whole disk, as before.
+	if dstSize, err := out.Seek(0, 2); err == nil && dstSize > 0 && uint64(dstSize) < size {
+		size = uint64(dstSize)
+	}
 	report := func(done uint64) {
 		tmp := progressFile + ".tmp"
 		if os.WriteFile(tmp, []byte(fmt.Sprintf("write %d %d\n", before+done, total)), 0o600) == nil {
 			_ = os.Rename(tmp, progressFile)
 		}
 	}
-	steps := Steps(list, size, boot)
+	steps := Steps(list, size, zeroing)
 	began := time.Now()
 	last := began
 	var done uint64

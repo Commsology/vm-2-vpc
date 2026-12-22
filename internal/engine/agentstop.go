@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
 )
 
 // stopGrace is how long beyond the plan's watchdog the control side waits for the agent to say it has thawed the source: the
@@ -121,7 +121,9 @@ func isAbandon(err error) bool {
 }
 
 // Release asks the agent to thaw every filesystem and remove the fence, and waits for its answer. It is safe at any time
-// while the agent runs, and does nothing once a stop was confirmed: that stop is final.
+// while the agent runs, and does nothing once a stop was confirmed: that stop is final, and Release then returns
+// agent-stop-confirmed, so the caller knows the server is being shut down and is not left to find out from a login that never
+// answers (#915). The agent takes a release while its stop runs, so this does not wait for the final pass.
 func (s AgentStopper) Release(ctx context.Context, link AgentControl) error {
 	if err := link.AgentStart(ctx, guestlink.Command{Op: guestlink.OpRelease}); err != nil {
 		return help.Errorf("agent-command-failed", "thaw and unfence the server", err)
@@ -133,6 +135,8 @@ func (s AgentStopper) Release(ctx context.Context, link AgentControl) error {
 		switch {
 		case err != nil:
 			last = err
+		case st.Report.Final:
+			return help.Errorf("agent-stop-confirmed")
 		case !st.Running && st.Error != "":
 			return help.Errorf("agent-command-failed", "thaw and unfence the server", st.Error)
 		case !st.Running:

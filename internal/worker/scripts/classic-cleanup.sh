@@ -9,4 +9,4 @@ if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then
   kill -KILL -- "-$pid" 2> /dev/null || true
 fi
 # an image fetch (way I) also leaves a token file in a memory-backed folder and the downloaded disk on the scratch volume
-rm -f "$state"/classic.extents.* "$state/classic.pairs" "$state/classic-image.vhd" "${CL_SECRETS:-/run/v2v-classic}/auth"
+rm -f "$state"/classic.extents.* "$state"/classic.image.* "$state/classic.pairs" "$state/classic-image.vhd" "${CL_SECRETS:-/run/v2v-classic}/auth"

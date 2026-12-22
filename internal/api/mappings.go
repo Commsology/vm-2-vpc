@@ -3,8 +3,8 @@ package api
 import (
 	"net/http"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/mapping"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/mapping"
 )
 
 func (s *Server) mappings() *mapping.Store { return mapping.NewStore(s.d.Moves.Store.Dir()) }

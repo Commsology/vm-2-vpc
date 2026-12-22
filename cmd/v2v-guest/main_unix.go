@@ -13,14 +13,14 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classiccopy"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestagent"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcheck"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcopy"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcutover"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestinstall"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guesttrack"
+	"github.com/neil1taylor/vm-2-vpc/internal/classiccopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestagent"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcheck"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcutover"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestinstall"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guesttrack"
 )
 
 func options(file []byte) guestinstall.Options {
@@ -37,7 +37,10 @@ func options(file []byte) guestinstall.Options {
 	}
 }
 
-func install() error {
+func install(exclusion bool) error {
+	if exclusion {
+		return errors.New("--defender-exclusion is for the Windows agent")
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -80,7 +83,7 @@ func serve() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	link(ctx, s, cert)
+	link(ctx, s, cert, agentConfig)
 	return nil
 }
 
@@ -89,7 +92,9 @@ func serve() error {
 func agentConfig(s guestlink.Settings, cert tls.Certificate) guestagent.Config {
 	// The kernel's list is checked against the filesystem's own bitmaps (D331). The first copy and the compare freeze the
 	// filesystem for the check; the final pass already holds every freeze.
-	checked := guestcopy.Verified{Inner: guestcopy.Fsmap{}, Bitmaps: deviceBitmaps}
+	// The kernel's map can leave used blocks out without calling them free (#713); the line says how many were added back.
+	note := func(line string) { fmt.Fprintln(os.Stderr, "v2v-guest: used-block list:", line) }
+	checked := guestcopy.Verified{Inner: guestcopy.Fsmap{Note: note}, Bitmaps: deviceBitmaps}
 	running := checked
 	freezer := &guestcutover.LinuxFreezer{}
 	running.Quiesce = func(p guestcopy.Partition) (func() error, error) {
@@ -118,10 +123,10 @@ func deviceBitmaps(p guestcopy.Partition) ([]guestcopy.Extent, error) {
 func systemFacts() guestlink.SystemFacts {
 	mi, err := os.Open("/proc/self/mountinfo")
 	if err != nil {
-		return guestcheck.Read(os.ReadFile, strings.NewReader(""))
+		return guestcheck.Read(os.ReadFile, strings.NewReader(""), exec.LookPath)
 	}
 	defer mi.Close()
-	return guestcheck.Read(os.ReadFile, mi)
+	return guestcheck.Read(os.ReadFile, mi, exec.LookPath)
 }
 
 func listDisks() ([]guestcopy.Disk, error) {

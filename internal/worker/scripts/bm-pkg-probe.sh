@@ -13,10 +13,11 @@
 PKGS="${PKGS:-}"
 a="${APT_DIR:-/run/v2v-bm-apt}"
 FETCH_SECONDS="${FETCH_SECONDS:-600}"
-cleanup() { rm -r -f "$a"; }
+cleanup() { unpin_hosts; rm -r -f "$a"; }
 cleanup
 mkdir -p "$a" || exit 1
 trap cleanup EXIT
+pin_hosts || { echo "probe-failed the address of a package mirror could not be fixed in the worker"; exit 0; }
 base64 -d | tar -xzf - -C "$a" --no-same-owner 2>/dev/null
 find "$a" -type l -delete
 mkdir -p "$a/sources.list.d" "$a/trusted.gpg.d" "$a/keys" "$a/state/lists/partial" "$a/cache/archives/partial"
@@ -28,7 +29,7 @@ set -- -o "Dir::Etc::sourcelist=$a/sources.list" -o "Dir::Etc::sourceparts=$a/so
   -o "Dir::Etc::trustedparts=$a/trusted.gpg.d" -o Dir::Etc::trusted=/dev/null -o "Dir::State=$a/state" \
   -o "Dir::Cache=$a/cache" -o "Dir::State::status=$a/status" -o Debug::NoLocking=1 \
   -o APT::Get::AllowUnauthenticated=false -o Acquire::AllowInsecureRepositories=false \
-  -o Acquire::AllowDowngradeToInsecureRepositories=false -o Acquire::http::AllowRedirect=false
+  -o Acquire::AllowDowngradeToInsecureRepositories=false -o Acquire::http::AllowRedirect=false -o Acquire::https::AllowRedirect=false -o "Acquire::ForceIPv4=$force4"
 # refresh: one apt update on the current sources; sets why when it fails.
 refresh() {
   timeout "$FETCH_SECONDS" apt-get "$@" -q update > /dev/null 2>&1 && return 0

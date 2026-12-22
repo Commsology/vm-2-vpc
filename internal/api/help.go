@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // HelpEntry is one row of the help table: a message's code, what kind of message it is, its text as a format, and

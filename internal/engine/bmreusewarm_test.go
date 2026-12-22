@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/reader"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/reader"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // reusedStillThere says that the warm world's reused server was not deleted and is in the given status.

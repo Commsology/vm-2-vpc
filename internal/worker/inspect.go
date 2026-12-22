@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // GuestOS is what virt-inspector reads from the presented disks about the guest's operating system.

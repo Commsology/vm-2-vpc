@@ -156,6 +156,8 @@ These calls read the source or IBM Cloud with the settings in `v2vd`'s environme
 | `GET /ocpv/vms` | Lists the VMs of one OpenShift namespace. | query `namespace` (required), `source` | 200 list | 400, 404, 409, 502 |
 | `GET /vbr/vms` | Lists machines with Veeam restore points. | query `source` | 200 list | 409, 502 |
 | `GET /vbr/vms/{name}/restore-points` | Lists the restore points of one machine. | path `name`, query `source` | 200 list | 404, 409, 502 |
+| `GET /classic/virtual-servers/list` | Lists the account's Classic virtual servers, up to 500, sorted by name. | query `source` | 200 `ClassicServerList` | 409, 502 |
+| `GET /classic/bare-metal-servers/list` | Lists the account's Classic bare metal servers, up to 500, sorted by name. | query `source` | 200 `ClassicServerList` | 409, 502 |
 | `GET /classic/virtual-servers` | Finds one Classic virtual server. | query `ref` (required), `source` | 200 `ClassicServer` | 400, 404, 409, 502 |
 | `GET /classic/bare-metal-servers` | Finds one Classic bare metal server. | query `ref` (required), `source` | 200 `ClassicServer` | 400, 404, 409, 502 |
 | `GET /vpc/zones` | Lists zones. | query `region` (required) | 200 list | 400, 502 |

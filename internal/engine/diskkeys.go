@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // KeyReader reads the disk keys a plan names, on the machine that runs the move. It returns the keys, and the move's

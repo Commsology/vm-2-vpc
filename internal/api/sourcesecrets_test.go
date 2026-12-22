@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vsphere"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
+	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // namedSourceSet is a set with a named source of every kind, each with its login, besides the legacy vCenter.

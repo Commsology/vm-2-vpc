@@ -7,15 +7,15 @@ import (
 	"math"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vsphere"
+	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/reader"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/source"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/warm"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/reader"
+	"github.com/neil1taylor/vm-2-vpc/internal/source"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/warm"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // requestPoll is how often a waiting warm move looks for a switchover or cancel request.
@@ -69,6 +69,9 @@ func (e *Engine) MoveWarm(ctx context.Context, p plan.Plan, opts Options) (store
 	case p.IsAgent():
 		// the agent move has no vCenter: it is told apart before the vSphere warm move's first step reads one
 		r.sd, r.kind = agentSteps, p.SourceKind()
+		if bareMetalMove(p) {
+			r.sd = agentBMSteps
+		}
 	case bareMetalMove(p):
 		r.sd = bmWarmSteps
 	}
@@ -175,7 +178,7 @@ func (r *run) warmLoop(p plan.Plan, from string) error {
 
 // Step 1 of a warm move: as the cold move's, but the VM may be running. A suspended VM is refused.
 func (r *run) stepPlanWarm(p plan.Plan) error {
-	if p.SourceKind() == plan.SourceVeeam || p.SourceKind() == plan.SourceOVA {
+	if p.SourceKind() == plan.SourceVeeam || p.IsFile() {
 		return help.Errorf("move-warm-needs-vsphere")
 	}
 	if p.Mode != plan.ModeWarm {
@@ -1219,6 +1222,11 @@ func (r *run) powerOnSource(p plan.Plan) {
 	}
 	if r.ocpv() {
 		r.startOCPVSource(p)
+		return
+	}
+	if r.machine() {
+		// the tool has no way to reach the machine: the customer powers it on
+		r.warn(help.New("fallback-machine-power-on", p.VM.Name))
 		return
 	}
 	if r.classicImage() {

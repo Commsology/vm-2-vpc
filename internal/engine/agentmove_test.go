@@ -9,17 +9,18 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classic"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestpush"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/classic"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestpush"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 const agentHostKey = "10.118.0.10 ssh-ed25519 AAAAagenthost"
@@ -528,6 +529,85 @@ func TestAgentSourceIsStoppedWhenTheWholeDiskReadFitsTheLimit(t *testing.T) {
 	}
 }
 
+// A final pass that reads whole disks takes about as long as the last pass did, and the agent thaws and unfences the source
+// when the watchdog runs out first, which abandoned a switchover in the lab at 5 m 12 s (#885). The watchdog the stop is given
+// is the plan's, or, when that is shorter than one and a half times the last whole-disk pass plus a minute, that.
+func TestTheStopOfADiskReadWholeIsGivenAWatchdogLongerThanTheLastWholeDiskPass(t *testing.T) {
+	a := newAgentWorld(t)
+	a.switchoverAfter(t, 1)
+	a.aw.tracker = guestlink.TrackerUntrusted
+	a.aw.took = 4 * time.Minute
+	a.aw.dirtyRest = 0
+	p := agentPlan()
+	p.Agent.FinalPassSeconds = 600
+	rec, err := a.run(t, p)
+	if err != nil {
+		t.Fatalf("move: %v %+v", err, rec.Outcome)
+	}
+	if len(a.cut.stops) != 1 {
+		t.Fatalf("stops %d", len(a.cut.stops))
+	}
+	if got := a.cut.stops[0].AgentSettings().WatchdogMinutes; got != 7 {
+		t.Fatalf("the stop was given a watchdog of %d minutes, want 7 (1.5 x 4 minutes + 1)", got)
+	}
+	if !hasWarningText(rec, "watchdog") || !hasWarningText(rec, "7 minutes") {
+		t.Fatalf("nothing says the watchdog was raised: %v", rec.Warnings)
+	}
+	if p.Agent.WatchdogMinutes != 5 {
+		t.Fatal("the plan's own settings were changed")
+	}
+}
+
+// The watchdog follows the longest pass that read whole disks, not the last one: a pass after an agent restart can be short
+// while the final pass, which reads whole disks again, takes as long as the longest did. Two stops of the third lab run were
+// given the plan's 5 minutes and abandoned at 5 m 10 s (#885).
+func TestTheStopOfADiskReadWholeIsGivenAWatchdogForTheLongestWholeDiskPassNotTheLastOne(t *testing.T) {
+	a := newAgentWorld(t)
+	a.aw.tracker = guestlink.TrackerUntrusted
+	a.aw.took = 4 * time.Minute
+	a.aw.dirtyRest = 0
+	a.aw.onCommand = func(cmd guestlink.Command, k int) {
+		if cmd.Op != guestlink.OpPass {
+			return
+		}
+		if k == 1 {
+			a.aw.amu.Lock()
+			a.aw.took = 10 * time.Second
+			a.aw.amu.Unlock()
+		}
+		if k == 2 {
+			a.request(t, "switchover")
+		}
+	}
+	p := agentPlan()
+	p.Agent.FinalPassSeconds = 600
+	rec, err := a.run(t, p)
+	if err != nil {
+		t.Fatalf("move: %v %+v", err, rec.Outcome)
+	}
+	if len(a.cut.stops) != 1 {
+		t.Fatalf("stops %d", len(a.cut.stops))
+	}
+	if got := a.cut.stops[0].AgentSettings().WatchdogMinutes; got != 7 {
+		t.Fatalf("the stop was given a watchdog of %d minutes, want 7 (1.5 x the longest pass of 4 minutes + 1)", got)
+	}
+}
+
+func TestTheStopOfADiskReadWholeKeepsThePlansWatchdogWhenItIsLongEnough(t *testing.T) {
+	a := newAgentWorld(t)
+	a.switchoverAfter(t, 1)
+	a.aw.tracker = guestlink.TrackerUntrusted
+	a.aw.took = 40 * time.Second
+	a.aw.dirtyRest = 0
+	rec, err := a.run(t, agentPlan())
+	if err != nil {
+		t.Fatalf("move: %v %+v", err, rec.Outcome)
+	}
+	if len(a.cut.stops) != 1 || a.cut.stops[0].AgentSettings().WatchdogMinutes != 5 {
+		t.Fatalf("stops %+v", a.cut.stops)
+	}
+}
+
 // The status line of a move shows the last pass: what it sent and how fast. The first copy covers every disk whole, so its
 // records said "last pass 53248.1 MiB" after every pass (#643).
 func TestAgentPassesAreRecordedWithWhatEachSentAndTheLastPassReplacesTheOneBefore(t *testing.T) {
@@ -611,15 +691,12 @@ func TestAgentMoveWithoutTheGuestAgentIsRefusedAtStepOne(t *testing.T) {
 	}
 }
 
-func TestAgentPlanThatIsNotWarmOrNotLinuxIsRefusedAtStepOne(t *testing.T) {
+func TestAgentPlanThatIsNotWarmOrHasNoClassicServerIsRefusedAtStepOne(t *testing.T) {
 	for name, tc := range map[string]struct {
 		edit func(*plan.Plan)
 		code string
 	}{
-		"cold": {func(p *plan.Plan) { p.Mode = plan.ModeCold }, "move-needs-warm"},
-		"windows": {func(p *plan.Plan) {
-			p.Guest = plan.Guest{Family: "windows", OSSystem: "windows-server", Firmware: "bios"}
-		}, "plan-agent-windows-not-built"},
+		"cold":       {func(p *plan.Plan) { p.Mode = plan.ModeCold }, "move-needs-warm"},
 		"no classic": {func(p *plan.Plan) { p.Classic = nil }, "plan-no-classic"},
 	} {
 		a := newAgentWorld(t)
@@ -1219,5 +1296,225 @@ func TestAgentReleaseThatFailsAfterAStopThatFailedEarlyStillTellsTheEngineerToCh
 	}
 	if !strings.Contains(got, "thaw it by hand if it does not answer") {
 		t.Fatalf("warnings %v", rec.Warnings)
+	}
+}
+
+func TestAgentFallBackAfterTheWorkerIsDeletedTakesTheAgentOffWithoutTheWorker(t *testing.T) {
+	a := newAgentWorld(t)
+	a.switchoverAfter(t, 1)
+	a.world.probeErr = errors.New("no answer")
+	rec, err := a.run(t, agentPlan())
+	if err == nil || rec.Outcome.Status != store.StatusFellBack || rec.Outcome.FailedStep != "13-confirm" {
+		t.Fatalf("%v %+v", err, rec.Outcome)
+	}
+	if len(a.uninstalls) != 1 || a.uninstalls[0].power != "on" {
+		t.Fatalf("uninstalls %+v", a.uninstalls)
+	}
+	if a.uninstalls[0].cfg.Dial != nil {
+		t.Fatal("the worker was deleted in step 9, so the login must not go through it")
+	}
+}
+
+func TestAgentFallBackBeforeTheWorkerIsDeletedStillGoesThroughTheWorker(t *testing.T) {
+	a := newAgentWorld(t)
+	a.switchoverAfter(t, 1)
+	a.world.fail["StartInPlace"] = errors.New("virt-v2v failed")
+	if _, err := a.run(t, agentPlan()); err == nil {
+		t.Fatal("the conversion was told to fail")
+	}
+	if len(a.uninstalls) != 1 || a.uninstalls[0].cfg.Dial == nil {
+		t.Fatalf("uninstalls %+v", a.uninstalls)
+	}
+}
+
+// A cancel that arrives while the final pass runs stops the pass and puts the server back at once (#909): the tool does not wait
+// for the pass, power the source off and then fall back.
+func TestAgentCancelDuringTheFinalPassStopsItAndNeverPowersTheSourceOff(t *testing.T) {
+	a := newAgentWorld(t)
+	a.switchoverAfter(t, 1)
+	// the final pass lasts until the test run's own timeout: only the cancel can end it in time, and passFinished says it ended
+	// on its own. No clock short enough for a slow runner to outlast decides whether the cancel was in time.
+	var passEnds <-chan time.Time
+	if d, ok := t.Deadline(); ok {
+		passEnds = time.After(time.Until(d) - 2*time.Second)
+	}
+	var passFinished atomic.Bool
+	a.cut.onStop = func(ctx context.Context) error {
+		a.request(t, "cancel")
+		select {
+		case <-ctx.Done():
+			return help.Errorf("agent-command-failed", "stop the server", ctx.Err())
+		case <-passEnds:
+			passFinished.Store(true)
+			return nil
+		}
+	}
+	rec, err := a.run(t, agentPlan())
+	if help.CodeOf(err) != "move-cancelled" {
+		t.Fatalf("err %v", err)
+	}
+	if passFinished.Load() {
+		t.Fatal("the cancel waited for the final pass")
+	}
+	if a.cut.releases != 1 || a.count("ClassicPowerOff") != 0 || a.api.state() != classic.PowerOn {
+		t.Fatalf("releases %d power-offs %d power %v", a.cut.releases, a.count("ClassicPowerOff"), a.api.state())
+	}
+	if rec.Outcome.Status != store.StatusFailed && rec.Outcome.Status != store.StatusFellBack {
+		t.Fatalf("%+v", rec.Outcome)
+	}
+}
+
+// A final pass that was confirmed before the cancel was seen cannot be taken back: the source is shut down, and the move says so.
+func TestAgentCancelAfterTheFinalPassWasConfirmedSaysTheServerWasShutDown(t *testing.T) {
+	a := newAgentWorld(t)
+	a.switchoverAfter(t, 1)
+	a.cut.halts = true
+	a.cut.onStop = func(ctx context.Context) error {
+		a.request(t, "cancel")
+		return nil
+	}
+	rec, err := a.run(t, agentPlan())
+	if help.CodeOf(err) != "move-cancelled" {
+		t.Fatalf("err %v", err)
+	}
+	found := false
+	for _, n := range rec.Notes {
+		if strings.Contains(n, "shut down") && strings.Contains(n, "cancel") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no note says the server was shut down: %q", rec.Notes)
+	}
+	mustBefore(t, a.world, "ClassicPowerOff", "ClassicPowerOn")
+	if a.api.state() != classic.PowerOn {
+		t.Fatalf("power %v", a.api.state())
+	}
+}
+
+// A cancel seen a few seconds before the worker confirms the final pass ends the tool's wait, but the agent was already past the
+// point where the stop can be taken back: the release answers that it was confirmed, and the move treats the stop as confirmed.
+// It says the server was shut down, waits for it to halt, powers it on and only then takes the agent off, which a server that
+// is down could not be asked to do (#915).
+func TestAgentCancelJustBeforeTheConfirmTreatsTheStopAsConfirmedAndTakesTheAgentOffAfterThePowerOn(t *testing.T) {
+	a := newAgentWorld(t)
+	a.switchoverAfter(t, 1)
+	a.cut.onStop = func(ctx context.Context) error {
+		a.request(t, "cancel")
+		<-ctx.Done()
+		// the agent confirms and shuts the guest down while the tool is giving up its wait
+		a.cut.c.api.mu.Lock()
+		a.cut.c.api.halted = true
+		a.cut.c.api.mu.Unlock()
+		return help.Errorf("agent-command-failed", "stop the server", ctx.Err())
+	}
+	a.cut.releaseErr = help.Errorf("agent-stop-confirmed")
+	rec, err := a.run(t, agentPlan())
+	if help.CodeOf(err) != "move-cancelled" {
+		t.Fatalf("err %v", err)
+	}
+	found := false
+	for _, n := range rec.Notes {
+		if strings.Contains(n, "shut down") && strings.Contains(n, "cancel") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no note says the server was shut down: %q", rec.Notes)
+	}
+	for _, w := range rec.Warnings {
+		if strings.Contains(w, "thaw") {
+			t.Fatalf("a warning sends the engineer to thaw a server that was shut down: %v", rec.Warnings)
+		}
+	}
+	mustBefore(t, a.world, "ClassicPowerOff", "ClassicPowerOn")
+	if len(a.uninstalls) != 1 || a.uninstalls[0].power != "on" {
+		t.Fatalf("the agent was not taken off a server that was on: %+v", a.uninstalls)
+	}
+	if a.api.state() != classic.PowerOn {
+		t.Fatalf("power %v", a.api.state())
+	}
+	if rec.Outcome.Status != store.StatusFellBack {
+		t.Fatalf("%+v", rec.Outcome)
+	}
+}
+
+// A cancel that arrives just after the final pass was confirmed, after the tool's last look for one, is seen at the next step.
+// The server was shut down by then, and the move says so, once, in the words of a cancel (#916).
+func TestAgentCancelJustAfterTheConfirmSaysTheServerWasShutDown(t *testing.T) {
+	a := newAgentWorld(t)
+	a.switchoverAfter(t, 1)
+	a.cut.halts = true
+	a.aw.onStopReceiver = func() { a.request(t, "cancel") }
+	rec, err := a.run(t, agentPlan())
+	if help.CodeOf(err) != "move-cancelled" {
+		t.Fatalf("err %v", err)
+	}
+	n := 0
+	for _, note := range rec.Notes {
+		if strings.Contains(note, "shut down") && strings.Contains(note, "cancel") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d notes say the server was shut down after a cancel: %q", n, rec.Notes)
+	}
+	mustBefore(t, a.world, "ClassicPowerOff", "ClassicPowerOn")
+}
+
+// A move that ends for another reason after the source was shut down does not claim a cancel.
+func TestAgentFallBackAfterTheSourceWasShutDownDoesNotClaimACancel(t *testing.T) {
+	a := newAgentWorld(t)
+	a.switchoverAfter(t, 1)
+	a.cut.halts = true
+	a.world.fail["StartInPlace"] = errors.New("virt-v2v failed")
+	rec, _ := a.run(t, agentPlan())
+	for _, note := range rec.Notes {
+		if strings.Contains(note, "cancel") {
+			t.Fatalf("a note claims a cancel: %q", rec.Notes)
+		}
+	}
+}
+
+// The put-back note of an agent move does not say the server was in a rescue system: the agent reads the running server.
+func TestAgentPutBackNoteDoesNotSayRescueSystem(t *testing.T) {
+	a := newAgentWorld(t)
+	a.switchoverAfter(t, 1)
+	a.cut.halts = true
+	a.world.fail["StartInPlace"] = errors.New("virt-v2v failed")
+	rec, _ := a.run(t, agentPlan())
+	for _, note := range rec.Notes {
+		if strings.Contains(note, "rescue") {
+			t.Fatalf("a note names a rescue system: %q", rec.Notes)
+		}
+	}
+	found := false
+	for _, note := range rec.Notes {
+		if strings.Contains(note, "powered on") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no note says the server was powered on: %q", rec.Notes)
+	}
+}
+
+// What the agent says about its final pass in the report of a confirmed stop is in the move's own log, so a retry of the final
+// shadow copy is not only in the agent's file on the server (#872).
+func TestAgentFinalPassNotesAreWrittenToTheMovesLog(t *testing.T) {
+	a := newAgentWorld(t)
+	a.switchoverAfter(t, 1)
+	a.aw.stopNotes = []string{"the final shadow copy failed (diskshadow: exit status 4) and was asked for once more after 10s; the second try worked"}
+	if _, err := a.run(t, agentPlan()); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, l := range a.logs {
+		if strings.Contains(l, "asked for once more after 10s; the second try worked") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the move's log does not hold the agent's note: %q", a.logs)
 	}
 }

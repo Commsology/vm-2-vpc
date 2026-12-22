@@ -189,3 +189,46 @@ func TestTheWorkerFillsInWhatItHasConfirmedPerDisk(t *testing.T) {
 		t.Fatalf("disk %+v", d)
 	}
 }
+
+// A release is the one command the hub passes to the agent while a stop runs: the agent decides under its own lock whether the
+// stop can still be taken back, and a cancel that waited for the stop to end would be too late (#915).
+func TestAReleaseIsPassedToTheAgentWhileAStopRunsAndItsAnswerDoesNotEndTheStop(t *testing.T) {
+	w := newHubWorld(t)
+	c := w.control(t)
+	if err := w.hub.Start(Command{Op: OpStop}); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if f, err := ReadFrame(c); err != nil || f.Type != TControl {
+		t.Fatalf("the stop did not reach the agent: %+v %v", f, err)
+	}
+	if err := w.hub.Start(Command{Op: OpRelease}); err != nil {
+		t.Fatalf("a release during a stop was refused: %v", err)
+	}
+	f, err := ReadFrame(c)
+	var cmd Command
+	if err != nil || json.Unmarshal(f.Payload, &cmd) != nil || cmd.Op != OpRelease {
+		t.Fatalf("the release did not reach the agent: %+v %v", f, err)
+	}
+	// the agent answers the release at once, and the stop later on its own
+	send(t, c, Update{Report: Report{Log: []string{"thawed"}}, Done: true, Release: true})
+	time.Sleep(50 * time.Millisecond)
+	if st := w.hub.Status(); !st.Running {
+		t.Fatalf("the answer to the release ended the stop: %+v", st)
+	}
+	send(t, c, Update{Report: Report{Abandoned: true, Error: "the final pass failed: context canceled"}, Done: true})
+	st := waitStatus(t, w.hub, func(s Status) bool { return !s.Running })
+	if !st.Report.Abandoned {
+		t.Fatalf("the stop's own end was lost: %+v", st)
+	}
+}
+
+func TestAReleaseWhenNothingRunsIsAnsweredAndEndsLikeAnyCommand(t *testing.T) {
+	w := newHubWorld(t)
+	c := w.control(t)
+	if err := w.hub.Start(Command{Op: OpRelease}); err != nil {
+		t.Fatal(err)
+	}
+	send(t, c, Update{Done: true, Release: true})
+	waitStatus(t, w.hub, func(s Status) bool { return !s.Running })
+}

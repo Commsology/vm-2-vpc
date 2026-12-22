@@ -32,7 +32,7 @@ import Plans from './pages/Plans';
 import PlanMove from './pages/PlanMove';
 import { followLink, Link, navigate, usePath } from './router';
 import { useDocumentTitle } from './title';
-import { resetWizard } from './wizard';
+import { followNewPlanLink, resetWizard } from './wizard';
 
 /** The side navigation's links. Each page a later task adds puts one line here. */
 const nav: { href: string; label: string; icon: CarbonIconType }[] = [
@@ -48,7 +48,7 @@ const nav: { href: string; label: string; icon: CarbonIconType }[] = [
 /** The interactive API reference v2vd serves from its own program, so the link works with no internet; its calls use the session cookie. The raw description stays at /api/v1/openapi.yaml. */
 const apiReferenceHref = '/api/docs';
 
-const productName = 'vSphere to VPC';
+const productName = 'VM to VPC';
 
 /** The console's header bar: the menu button on narrow screens, then the product name. */
 function Brand({ onClick }: { onClick?: (e: React.MouseEvent<HTMLElement>) => void }) {
@@ -112,7 +112,8 @@ function Shell({ session, onSignedOut: signOut }: { session: Session; onSignedOu
   }, []);
   const go = (e: React.MouseEvent<HTMLElement>, href: string) => {
     setNavOpen(false);
-    followLink(e, href);
+    if (href === '/plan') followNewPlanLink(e);
+    else followLink(e, href);
   };
   return (
     <>

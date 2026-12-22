@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import App from '../App';
 import { installFakeApi, type Call } from '../test/fakeApi';
 import { markup, oneOfEach, plan as coldPlan, session, settings, twoVCenters } from '../test/fixtures';
-import { classicPlan, classicServer, hypervPlan, ocpvPlan, ovaPlan, veeamPlan, warmPlan } from '../test/planFixtures';
+import { classicList, classicPlan, classicServer, hypervPlan, imagePlan, ocpvPlan, ovaPlan, veeamPlan, warmPlan } from '../test/planFixtures';
 import { resetWizard } from '../wizard';
+import Moves from './Moves';
+import Plans from './Plans';
 import PlanMove from './PlanMove';
 
 const vsphereVMs = [
@@ -129,11 +131,12 @@ async function network(opts: { groups?: string[] } = {}) {
   for (const g of opts.groups ?? []) fireEvent.click(await screen.findByRole('checkbox', { name: g }));
 }
 async function toProposal(opts: { groups?: string[] } = {}) {
-  render(<PlanMove />);
+  const page = render(<PlanMove />);
   await pickVM();
   await network(opts);
   await next();
   await screen.findByRole('heading', { name: 'Proposed plan' });
+  return page;
 }
 async function propose() {
   fireEvent.click(screen.getByRole('button', { name: 'Propose plan' }));
@@ -197,6 +200,16 @@ describe('mapping', () => {
 });
 
 describe('sources', () => {
+  test('the source options sit in one grid container, all fully rendered', async () => {
+    installFakeApi(routes());
+    render(<PlanMove />);
+    const first = await radio('vSphere VM');
+    const group = first.closest('.v2v-source-group');
+    expect(group).not.toBeNull();
+    const radios = within(group as HTMLElement).getAllByRole('radio');
+    expect(radios.length).toBeGreaterThan(1);
+  });
+
   test('offers only the sources v2vd is set up for', async () => {
     installFakeApi(routes({ 'GET /settings': { json: { ...settings, vbr: '' } } }));
     render(<PlanMove />);
@@ -659,6 +672,32 @@ describe('a Veeam move', () => {
     expect(bodyOf(fake, 'POST', '/moves').mode).toBe('cold');
   });
 
+  test('a Veeam plan shows its stock image, offers only the images that fit the backup, and checks the one chosen', async () => {
+    const linuxPlan = { ...veeamPlan, guest: { ...veeamPlan.guest, family: 'linux', os: '' }, target: { ...veeamPlan.target, stockImage: 'ibm-ubuntu-26-04-1-minimal-amd64-1' } };
+    const fit = [
+      { id: 'i-1', name: 'ibm-redhat-9-6-minimal-amd64-3', os: 'Red Hat Enterprise Linux' },
+      { id: 'i-2', name: 'ibm-ubuntu-24-04-3-minimal-amd64-2', os: 'Ubuntu Linux' },
+      { id: 'i-3', name: 'ibm-ubuntu-26-04-1-minimal-amd64-1', os: 'Ubuntu Linux' },
+    ];
+    const everyImage = [...fit, { id: 'i-4', name: 'ibm-ubuntu-24-04-3-minimal-amd64-1', os: 'Ubuntu Linux' }, { id: 'i-5', name: 'ibm-windows-server-2022-full-standard-amd64-43', os: 'Windows Server' }];
+    const fake = installFakeApi(
+      routes({
+        'GET /vpc/images': ({ query }: Call) => ({ json: query.get('guest') === 'linux' ? fit : everyImage }),
+        'POST /plans': { status: 201, json: saved(linuxPlan, [{ code: 'plan-veeam-stock-image-assumed', message: 'The plan took the newest stock image.', help: '/docs/reference/errors/#plan-veeam-stock-image-assumed' }]) },
+      }),
+    );
+    await toVeeamPlan();
+    const select = (await screen.findByLabelText('Stock image')) as HTMLSelectElement;
+    await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(3));
+    expect(select.value).toBe('ibm-ubuntu-26-04-1-minimal-amd64-1');
+    // the image the plan chose is listed first, then the rest of the images that fit
+    expect(within(select).getAllByRole('option').map((o) => o.getAttribute('value'))).toEqual(['ibm-ubuntu-26-04-1-minimal-amd64-1', 'ibm-redhat-9-6-minimal-amd64-3', 'ibm-ubuntu-24-04-3-minimal-amd64-2']);
+    expect(fake.called('GET', '/vpc/images').some((c) => c.query.get('guest') === 'linux')).toBe(true);
+    fireEvent.change(select, { target: { value: 'ibm-redhat-9-6-minimal-amd64-3' } });
+    await waitFor(() => expect(fake.called('POST', '/plans/check')).toHaveLength(1));
+    expect(bodyOf(fake, 'POST', '/plans/check').target.stockImage).toBe('ibm-redhat-9-6-minimal-amd64-3');
+  });
+
   async function toVeeamPlan() {
     render(<PlanMove />);
     fireEvent.click(await radio('Veeam restore point'));
@@ -981,6 +1020,17 @@ describe('parity with the helper page', () => {
     await propose();
     expect(bodyOf(fake, 'POST', '/plans').securityGroups).toEqual(['v2v-sg']);
     expect(bodyOf(fake, 'POST', '/plans').workerSecurityGroups).toEqual(['ssh-in']);
+  });
+
+  test('a worker subnet typed on the network step is sent with the request, and nothing is sent when it is empty', async () => {
+    const fake = installFakeApi(routes());
+    render(<PlanMove />);
+    await pickVM();
+    await network({ groups: ['v2v-sg'] });
+    fireEvent.change(screen.getByLabelText('Worker subnet (optional)'), { target: { value: ' v2v-workers ' } });
+    await next();
+    await propose();
+    expect(bodyOf(fake, 'POST', '/plans').workerSubnet).toBe('v2v-workers');
   });
 
   test('tags typed before the plan are sent with the request, and edited in the plan and checked', async () => {
@@ -1390,6 +1440,8 @@ describe('a Classic move', () => {
   const withClassic = (over: Record<string, unknown> = {}) =>
     routes({
       'GET /settings': { json: { ...settings, classic: 'api.softlayer.com' } },
+      'GET /classic/virtual-servers/list': { json: { servers: [], limit: 500, more: false } },
+      'GET /classic/bare-metal-servers/list': { json: { servers: [], limit: 500, more: false } },
       'GET /classic/virtual-servers': { json: classicServer },
       'GET /classic/bare-metal-servers': { json: { ...classicServer, id: 2002, hostname: 'bm01.example.test', readWay: 'rescue', disks: 2 } },
       'POST /plans': { status: 201, json: saved(classicPlan) },
@@ -1455,6 +1507,124 @@ describe('a Classic move', () => {
     expect(why()).toMatch(/Find a Classic server/);
   });
 
+  describe('the list of the accounts servers', () => {
+    test('the heading names the source and its account, and with two sources the source choice stays beside it', async () => {
+      const accounts = [
+        { name: 'acct-a', kind: 'classic', address: 'api.softlayer.com', certificate: 'system', default: true, state: 'active' },
+        { name: 'acct-b', kind: 'classic', address: 'api.softlayer.com', certificate: 'system', default: false, state: 'active' },
+      ];
+      const fake = installFakeApi(
+        withClassic({
+          'GET /sources': { json: accounts },
+          'GET /classic/virtual-servers/list': ({ query }: Call) => ({
+            json: { ...classicList, account: query.get('source') === 'acct-b' ? { id: 7654321, name: 'Beta Ltd' } : classicList.account },
+          }),
+        }),
+      );
+      render(<PlanMove />);
+      fireEvent.click(await radio('Classic virtual server'));
+      await screen.findByText('Classic virtual servers in source acct-a, account 1234567 (Example Company)');
+      fireEvent.change(await screen.findByLabelText('Source name'), { target: { value: 'acct-b' } });
+      await screen.findByText('Classic virtual servers in source acct-b, account 7654321 (Beta Ltd)');
+      expect(screen.getByLabelText('Source name')).toBeTruthy();
+      expect(fake.called('GET', '/classic/virtual-servers/list').at(-1)?.query.get('source')).toBe('acct-b');
+    });
+
+    test('an account that could not be read is said so in the heading and the note is shown', async () => {
+      installFakeApi(withClassic({ 'GET /classic/virtual-servers/list': { json: { ...classicList, account: { note: 'the account could not be read (classic-access-denied)' } } } }));
+      render(<PlanMove />);
+      fireEvent.click(await radio('Classic virtual server'));
+      await screen.findByText('Classic virtual servers, account not read');
+      expect(screen.getByText(/classic-access-denied/)).toBeTruthy();
+    });
+
+    test('offers every server of the account, and choosing one loads the same detail as typing its id', async () => {
+      const fake = installFakeApi(withClassic({ 'GET /classic/virtual-servers/list': { json: classicList } }));
+      render(<PlanMove />);
+      fireEvent.click(await radio('Classic virtual server'));
+      const table = within(await screen.findByRole('table'));
+      expect(table.getByText('web01.example.test')).toBeTruthy();
+      expect(table.getByText('db02.example.test')).toBeTruthy();
+      expect(table.getByText('ams03')).toBeTruthy();
+      expect(table.getByText('10.118.0.10')).toBeTruthy();
+      expect(table.getByText('203.0.113.10')).toBeTruthy();
+      fireEvent.click(await radio('Choose Classic server web01.example.test'));
+      await found('web01.example.test');
+      expect(fake.called('GET', '/classic/virtual-servers')[0].query.get('ref')).toBe('1001');
+      await waitFor(() => expect(nextButton().disabled).toBe(false));
+    });
+
+    test('the list is compact: a small table, a short system name, one size line, the id under the name', async () => {
+      installFakeApi(withClassic({ 'GET /classic/virtual-servers/list': { json: classicList } }));
+      render(<PlanMove />);
+      fireEvent.click(await radio('Classic virtual server'));
+      const element = await screen.findByRole('table');
+      const table = within(element);
+      expect(element.className).toContain('cds--data-table--sm');
+      expect(element.className).toContain('v2v-classic-table');
+      expect(table.getByText('4 cores, 8.0 GiB, 2 disks')).toBeTruthy();
+      expect(table.getByText('Ubuntu 22.04 Minimal')).toBeTruthy();
+      expect(table.getByText('id 1001')).toBeTruthy();
+      expect(table.queryByRole('columnheader', { name: 'Classic id' })).toBeNull();
+      fireEvent.change(screen.getByPlaceholderText('Search Classic servers'), { target: { value: '1002' } });
+      await waitFor(() => expect(screen.queryByText('web01.example.test')).toBeNull());
+      expect(screen.getByText('db02.example.test')).toBeTruthy();
+    });
+
+    test('the search box narrows the list by name, address or system', async () => {
+      installFakeApi(withClassic({ 'GET /classic/virtual-servers/list': { json: classicList } }));
+      render(<PlanMove />);
+      fireEvent.click(await radio('Classic virtual server'));
+      await screen.findByText('db02.example.test');
+      fireEvent.change(screen.getByPlaceholderText('Search Classic servers'), { target: { value: 'red hat' } });
+      await waitFor(() => expect(screen.queryByText('web01.example.test')).toBeNull());
+      expect(screen.getByText('db02.example.test')).toBeTruthy();
+    });
+
+    test('a bare metal source lists bare metal servers, with no power state', async () => {
+      const fake = installFakeApi(withClassic({ 'GET /classic/bare-metal-servers/list': { json: { ...classicList, servers: [{ ...classicList.servers[0], id: 2002, hostname: 'bm01.example.test', powerState: '' }] } } }));
+      render(<PlanMove />);
+      fireEvent.click(await radio('Classic bare metal server'));
+      await radio('Choose Classic server bm01.example.test');
+      expect(fake.called('GET', '/classic/bare-metal-servers/list')).toHaveLength(1);
+      expect(fake.called('GET', '/classic/virtual-servers/list')).toHaveLength(0);
+    });
+
+    test('says so when the account has no servers of the kind', async () => {
+      installFakeApi(withClassic());
+      render(<PlanMove />);
+      fireEvent.click(await radio('Classic virtual server'));
+      await screen.findByText(/has no virtual servers/);
+    });
+
+    test('says that the list is cut when the account has more servers than one answer holds', async () => {
+      installFakeApi(withClassic({ 'GET /classic/virtual-servers/list': { json: { ...classicList, more: true } } }));
+      render(<PlanMove />);
+      fireEvent.click(await radio('Classic virtual server'));
+      await screen.findByText(/first 500 servers/);
+      expect(screen.getByText(/Type the id or host name/)).toBeTruthy();
+    });
+
+    test('shows the error and a retry button, and a typed id still finds the server', async () => {
+      const fake = installFakeApi(withClassic({ 'GET /classic/virtual-servers/list': { status: 502, json: { error: 'the Classic API did not answer', next: 'check the key', code: 'classic-request-failed' } } }));
+      render(<PlanMove />);
+      fireEvent.click(await radio('Classic virtual server'));
+      await screen.findByText('the Classic API did not answer');
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(fake.called('GET', '/classic/virtual-servers/list')).toHaveLength(2));
+      fireEvent.change(screen.getByLabelText('Classic id or host name'), { target: { value: '1001' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Find server' }));
+      await found('web01.example.test');
+    });
+
+    test('shows that the list is loading', async () => {
+      installFakeApi(withClassic({ 'GET /classic/virtual-servers/list': () => new Promise(() => {}) }));
+      render(<PlanMove />);
+      fireEvent.click(await radio('Classic virtual server'));
+      await screen.findByText('Loading Classic servers');
+    });
+  });
+
   test('attached storage must be accepted as left behind before going on', async () => {
     installFakeApi(withClassic({ 'GET /classic/virtual-servers': { json: { ...classicServer, networkStorage: 2 } } }));
     render(<PlanMove />);
@@ -1509,6 +1679,18 @@ describe('a Classic move', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start move' }));
     await waitFor(() => expect(fake.called('POST', '/moves')).toHaveLength(1));
     expect(bodyOf(fake, 'POST', '/moves')).toEqual({ mode: 'warm', planId: 'p1a2b3c4' });
+  });
+
+  test('the network step says the public address cannot move and when the private address can be kept', async () => {
+    installFakeApi(withClassic());
+    render(<PlanMove />);
+    await find();
+    await found('web01.example.test');
+    await next();
+    await screen.findByRole('heading', { name: 'Network' });
+    expect(screen.getByText('Only the private address can be kept')).toBeTruthy();
+    expect(screen.getByText(/public address cannot move to VPC.*private address can be kept only by a server read by image/)).toBeTruthy();
+    expect(screen.queryByText(/A Classic address cannot move to VPC/)).toBeNull();
   });
 
   test('proposes with the Classic source, the server id and no address, and starting sends the saved plan', async () => {
@@ -1626,5 +1808,334 @@ describe('several sources', () => {
     const b = render(<PlanMove />);
     await radio('Choose VM app01');
     expect(markup(b.container)).toBe(shown);
+  });
+});
+
+describe('Plan a move starts a new plan', () => {
+  const appRoutes = () => ({ ...routes(), 'GET /session': { json: session }, 'GET /healthz': { json: { status: 'ok', version: 'v1' } } });
+
+  async function planInProgress() {
+    installFakeApi(routes());
+    const first = await toProposal();
+    await propose();
+    first.unmount();
+    window.history.replaceState(null, '', '/moves');
+  }
+
+  test('the side navigation link opens step 1 and offers to resume the plan at the step it reached', async () => {
+    resetWizard();
+    await planInProgress();
+    installFakeApi({ ...appRoutes(), 'GET /moves': { json: [] } });
+    render(<App />);
+    fireEvent.click((await screen.findAllByRole('link', { name: 'Plan a move' }))[0]);
+    await screen.findByRole('heading', { name: 'Source and machine' });
+    expect(window.location.pathname).toBe('/plan');
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume your plan (step 3: Proposed plan)' }));
+    await screen.findByRole('heading', { name: 'Proposed plan' });
+    expect(screen.getByLabelText('Server name')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Resume your plan/ })).toBeNull();
+  });
+
+  test('a new plan starts empty and the plan in progress is kept until it is discarded', async () => {
+    resetWizard();
+    await planInProgress();
+    installFakeApi({ ...appRoutes(), 'GET /moves': { json: [] } });
+    const app = render(<App />);
+    fireEvent.click((await screen.findAllByRole('link', { name: 'Plan a move' }))[0]);
+    await screen.findByRole('button', { name: /^Resume your plan/ });
+    expect(((await radio('Choose VM app01')) as HTMLInputElement).checked).toBe(false);
+    expect(sessionStorage.getItem('v2v-wizard') ?? '').toContain('p1a2b3c4');
+    app.unmount();
+    window.history.replaceState(null, '', '/plan');
+    render(<PlanMove />);
+    await screen.findByRole('button', { name: /^Resume your plan/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Discard it' }));
+    expect(screen.queryByRole('button', { name: /^Resume your plan/ })).toBeNull();
+    expect(sessionStorage.getItem('v2v-wizard') ?? '').not.toContain('p1a2b3c4');
+  });
+
+  test('no notice when there is no plan in progress', async () => {
+    resetWizard();
+    window.history.replaceState(null, '', '/moves');
+    installFakeApi({ ...appRoutes(), 'GET /moves': { json: [] } });
+    render(<App />);
+    fireEvent.click((await screen.findAllByRole('link', { name: 'Plan a move' }))[0]);
+    await screen.findByRole('heading', { name: 'Source and machine' });
+    expect(screen.queryByRole('button', { name: /^Resume your plan/ })).toBeNull();
+  });
+
+  test('the link on the empty Moves page does the same', async () => {
+    resetWizard();
+    await planInProgress();
+    installFakeApi({ 'GET /moves': { json: [] } });
+    const page = render(<Moves />);
+    fireEvent.click(await screen.findByRole('link', { name: 'Plan a move' }));
+    page.unmount();
+    installFakeApi(routes());
+    render(<PlanMove />);
+    await screen.findByRole('button', { name: 'Resume your plan (step 3: Proposed plan)' });
+    expect(screen.getByRole('heading', { name: 'Source and machine' })).toBeTruthy();
+  });
+
+  test('the link on the empty Saved plans page does the same', async () => {
+    resetWizard();
+    await planInProgress();
+    installFakeApi({ 'GET /plans': { json: [] } });
+    const page = render(<Plans />);
+    fireEvent.click((await screen.findAllByRole('link', { name: 'Plan a move' }))[0]);
+    page.unmount();
+    installFakeApi(routes());
+    render(<PlanMove />);
+    await screen.findByRole('button', { name: /^Resume your plan/ });
+  });
+
+  test('a saved plan link still opens at Review', async () => {
+    resetWizard();
+    await planInProgress();
+    window.history.replaceState(null, '', '/plan?saved=p9');
+    installFakeApi(routes({ 'GET /plans/p9': { json: { ...saved(warmPlan, [warning]), id: 'p9' } } }));
+    render(<PlanMove />);
+    await screen.findByRole('heading', { name: 'Review' });
+  });
+});
+
+describe('the steps at the top', () => {
+  const stepButton = (label: string) => screen.getByRole('button', { name: new RegExp(label) }) as HTMLButtonElement;
+
+  test('go back to any earlier step, with focus on the heading and the step announced', async () => {
+    resetWizard();
+    installFakeApi(routes());
+    await toProposal();
+    fireEvent.click(stepButton('Source and machine'));
+    await screen.findByRole('heading', { name: 'Source and machine' });
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Source and machine' }));
+    expect(screen.getByTestId('announcement').textContent).toBe('Step 1 of 5: Source and machine');
+    expect(document.title).toContain('step 1 of 5: Source and machine');
+  });
+
+  test('go forward to a step whose requirements are met, but not past a blocking reason', async () => {
+    resetWizard();
+    installFakeApi(routes());
+    await toProposal();
+    await propose();
+    fireEvent.click(stepButton('Source and machine'));
+    await screen.findByRole('heading', { name: 'Source and machine' });
+    fireEvent.click(stepButton('Review'));
+    await screen.findByRole('heading', { name: 'Review' });
+    fireEvent.click(stepButton('Source and machine'));
+    await screen.findByRole('heading', { name: 'Source and machine' });
+    fireEvent.click(stepButton('Start'));
+    await screen.findByRole('heading', { name: 'Start' });
+  });
+
+  test('a step is disabled while something before it blocks, so it cannot be skipped to', async () => {
+    resetWizard();
+    installFakeApi(routes());
+    render(<PlanMove />);
+    await screen.findByRole('radio', { name: 'Choose VM app01' });
+    expect(stepButton('Network').disabled).toBe(true);
+    expect(stepButton('Start').disabled).toBe(true);
+    fireEvent.click(stepButton('Start'));
+    expect(screen.getByRole('heading', { name: 'Source and machine' })).toBeTruthy();
+    await pickVM();
+    await waitFor(() => expect(stepButton('Network').disabled).toBe(false));
+    expect(stepButton('Proposed plan').disabled).toBe(true);
+  });
+});
+
+describe('a disk image move', () => {
+  beforeEach(() => resetWizard());
+  const secretUrl = 'https://s3.eu-de.example/bucket/noble.qcow2?X-Amz-Signature=SECRET123&X-Amz-Expires=3600';
+  const imageRoutes = () => routes({ 'POST /plans': { status: 201, json: saved(imagePlan) } });
+
+  test('is offered as a source and needs a link, the stock image of the guest and a profile', async () => {
+    installFakeApi(imageRoutes());
+    render(<PlanMove />);
+    fireEvent.click(await radio('Disk image'));
+    await screen.findByLabelText('Disk image link (HTTPS)');
+    expect(why()).toMatch(/Type the disk image link/);
+    fireEvent.change(screen.getByLabelText('Disk image link (HTTPS)'), { target: { value: 'http://s3.example/a.qcow2' } });
+    expect(why()).toMatch(/https/);
+    fireEvent.change(screen.getByLabelText('Disk image link (HTTPS)'), { target: { value: secretUrl } });
+    expect(why()).toMatch(/stock image/);
+    fireEvent.change(screen.getByLabelText('Stock image of the guest'), { target: { value: 'ibm-ubuntu-24-04-3-minimal-amd64-2' } });
+    expect(why()).toMatch(/profile/);
+    fireEvent.change(screen.getByLabelText('Profile of the new server'), { target: { value: 'bx2-2x8' } });
+    expect(why()).toBeFalsy();
+  });
+
+  test('proposes from the link, format, stock image, profile, firmware, subnet and address and keeps the link out of the tab storage', async () => {
+    const fake = installFakeApi(imageRoutes());
+    render(<PlanMove />);
+    fireEvent.click(await radio('Disk image'));
+    fireEvent.change(await screen.findByLabelText('Disk image link (HTTPS)'), { target: { value: secretUrl } });
+    fireEvent.change(screen.getByLabelText('Format'), { target: { value: 'raw' } });
+    fireEvent.change(screen.getByLabelText('Stock image of the guest'), { target: { value: 'ibm-ubuntu-24-04-3-minimal-amd64-2' } });
+    fireEvent.change(screen.getByLabelText('Profile of the new server'), { target: { value: 'bx2-2x8' } });
+    await next();
+    await screen.findByRole('heading', { name: 'Network' });
+    fireEvent.click(await radio('Choose subnet v2v-subnet'));
+    fireEvent.change(screen.getByLabelText('IP address'), { target: { value: '10.0.0.60' } });
+    await next();
+    await screen.findByRole('heading', { name: 'Proposed plan' });
+    expect(screen.queryByRole('radio', { name: 'Warm' })).toBeNull();
+    await propose();
+    expect(bodyOf(fake, 'POST', '/plans')).toMatchObject({
+      source: 'image', image: secretUrl, imageFormat: 'raw', stockImage: 'ibm-ubuntu-24-04-3-minimal-amd64-2', profile: 'bx2-2x8', firmware: 'bios', ip: '10.0.0.60', subnet: 'sn-1',
+    });
+    expect('vm' in bodyOf(fake, 'POST', '/plans')).toBe(false);
+    expect(JSON.stringify(window.sessionStorage)).not.toContain('SECRET123');
+  });
+});
+
+describe('a KVM or Proxmox guest move', () => {
+  beforeEach(() => resetWizard());
+  const secretUrl = 'https://s3.eu-de.example/bucket/noble.qcow2?X-Amz-Signature=SECRET123&X-Amz-Expires=3600';
+  const kvmRoutes = () => routes({ 'POST /plans': { status: 201, json: saved(imagePlan) } });
+
+  test('is offered as two sources and needs a link, the stock image and a host and guest or a description', async () => {
+    installFakeApi(kvmRoutes());
+    render(<PlanMove />);
+    expect(await radio('Proxmox guest')).toBeTruthy();
+    fireEvent.click(await radio('KVM guest (libvirt)'));
+    await screen.findByLabelText('Disk image link (HTTPS)');
+    expect(why()).toMatch(/Type the disk image link/);
+    fireEvent.change(screen.getByLabelText('Disk image link (HTTPS)'), { target: { value: secretUrl } });
+    expect(why()).toMatch(/stock image/);
+    fireEvent.change(screen.getByLabelText('Stock image of the guest'), { target: { value: 'ibm-ubuntu-24-04-3-minimal-amd64-2' } });
+    expect(why()).toMatch(/host and the domain name|description/);
+    fireEvent.change(screen.getByLabelText('KVM host (user@host)'), { target: { value: 'ubuntu@10.0.0.9' } });
+    expect(why()).toMatch(/domain name/);
+    fireEvent.change(screen.getByLabelText('Domain name'), { target: { value: 'kvmguest1' } });
+    expect(why()).toBeFalsy();
+  });
+
+  test('proposes from the host and the guest, sends the profile only when typed, and keeps the link out of the tab storage', async () => {
+    const fake = installFakeApi(kvmRoutes());
+    render(<PlanMove />);
+    fireEvent.click(await radio('KVM guest (libvirt)'));
+    fireEvent.change(await screen.findByLabelText('Disk image link (HTTPS)'), { target: { value: secretUrl } });
+    fireEvent.change(screen.getByLabelText('Stock image of the guest'), { target: { value: 'ibm-ubuntu-24-04-3-minimal-amd64-2' } });
+    fireEvent.change(screen.getByLabelText('KVM host (user@host)'), { target: { value: 'ubuntu@10.0.0.9' } });
+    fireEvent.change(screen.getByLabelText('Domain name'), { target: { value: 'kvmguest1' } });
+    fireEvent.click(screen.getByLabelText(/Shut the guest down/));
+    await next();
+    await screen.findByRole('heading', { name: 'Network' });
+    fireEvent.click(await radio('Choose subnet v2v-subnet'));
+    fireEvent.change(screen.getByLabelText('IP address'), { target: { value: '10.0.0.60' } });
+    await next();
+    await screen.findByRole('heading', { name: 'Proposed plan' });
+    await propose();
+    const body = bodyOf(fake, 'POST', '/plans');
+    expect(body).toMatchObject({ source: 'libvirt', image: secretUrl, stockImage: 'ibm-ubuntu-24-04-3-minimal-amd64-2', kvmHost: 'ubuntu@10.0.0.9', vm: 'kvmguest1', stopSource: true, ip: '10.0.0.60', subnet: 'sn-1' });
+    for (const k of ['profile', 'firmware', 'imageFormat', 'kvmConfig']) expect(k in body).toBe(false);
+    expect(JSON.stringify(window.sessionStorage)).not.toContain('SECRET123');
+  });
+
+  test('a Proxmox guest sent as pasted text carries the text and no host', async () => {
+    const fake = installFakeApi(kvmRoutes());
+    render(<PlanMove />);
+    fireEvent.click(await radio('Proxmox guest'));
+    fireEvent.change(await screen.findByLabelText('Disk image link (HTTPS)'), { target: { value: secretUrl } });
+    fireEvent.change(screen.getByLabelText('Stock image of the guest'), { target: { value: 'ibm-ubuntu-24-04-3-minimal-amd64-2' } });
+    fireEvent.change(screen.getByLabelText('Output of qm config (instead of a host)'), { target: { value: 'name: pvg\nmemory: 512\n' } });
+    expect(why()).toBeFalsy();
+    await next();
+    await screen.findByRole('heading', { name: 'Network' });
+    fireEvent.click(await radio('Choose subnet v2v-subnet'));
+    fireEvent.change(screen.getByLabelText('IP address'), { target: { value: '10.0.0.60' } });
+    await next();
+    await screen.findByRole('heading', { name: 'Proposed plan' });
+    await propose();
+    const body = bodyOf(fake, 'POST', '/plans');
+    expect(body).toMatchObject({ source: 'proxmox', kvmConfig: 'name: pvg\nmemory: 512\n' });
+    expect('kvmHost' in body).toBe(false);
+  });
+});
+
+describe('a VirtualBox, Xen or XenServer guest move', () => {
+  beforeEach(() => resetWizard());
+  const secretUrl = 'https://s3.eu-de.example/bucket/disk.qcow2?X-Amz-Signature=SECRET123&X-Amz-Expires=3600';
+  const kinds = [
+    { source: 'virtualbox', radioName: 'VirtualBox guest', host: 'VirtualBox host (user@host)', guest: 'Name of the guest', config: 'Output of VBoxManage showvminfo --machinereadable (instead of a host)', vm: 'vboxguest1', text: 'name="g"\nmemory=512\n' },
+    { source: 'xen', radioName: 'Xen guest', host: 'Xen host (user@host)', guest: 'Name of the guest', config: 'Contents of the guest configuration file, /etc/xen/<name>.cfg (instead of a host)', vm: 'xenguest1', text: 'name = "g"\nmemory = 512\n' },
+    { source: 'xenserver', radioName: 'XenServer guest', host: 'XenServer host (user@host)', guest: 'UUID of the guest', config: 'Output of xe vm-param-list and xe vm-disk-list (instead of a host)', vm: '6b9b7a1e-1c2d-4e3f-8a9b-0c1d2e3f4a5b', text: 'name-label ( RW): g\n' },
+  ];
+
+  test.each(kinds)('$source is offered, asks for its own guest field and sends its source', async (k) => {
+    const fake = installFakeApi(routes({ 'POST /plans': { status: 201, json: saved(imagePlan) } }));
+    render(<PlanMove />);
+    fireEvent.click(await radio(k.radioName));
+    fireEvent.change(await screen.findByLabelText('Disk image link (HTTPS)'), { target: { value: secretUrl } });
+    fireEvent.change(screen.getByLabelText('Stock image of the guest'), { target: { value: 'ibm-ubuntu-24-04-3-minimal-amd64-2' } });
+    fireEvent.change(screen.getByLabelText(k.host), { target: { value: 'ubuntu@10.0.0.9' } });
+    expect(why()).toMatch(k.guest === 'UUID of the guest' ? /UUID of the guest/ : /name of the guest/);
+    fireEvent.change(screen.getByLabelText(k.guest), { target: { value: k.vm } });
+    expect(why()).toBeFalsy();
+    fireEvent.change(screen.getByLabelText(k.host), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText(k.config), { target: { value: k.text } });
+    expect(why()).toBeFalsy();
+    await next();
+    await screen.findByRole('heading', { name: 'Network' });
+    fireEvent.click(await radio('Choose subnet v2v-subnet'));
+    fireEvent.change(screen.getByLabelText('IP address'), { target: { value: '10.0.0.60' } });
+    await next();
+    await screen.findByRole('heading', { name: 'Proposed plan' });
+    await propose();
+    const body = bodyOf(fake, 'POST', '/plans');
+    expect(body).toMatchObject({ source: k.source, image: secretUrl, kvmConfig: k.text });
+    expect('kvmHost' in body).toBe(false);
+    expect(JSON.stringify(window.sessionStorage)).not.toContain('SECRET123');
+  });
+});
+
+describe('a physical machine move', () => {
+  beforeEach(() => resetWizard());
+  const secretUrl = 'https://s3.eu-de.example/bucket/disk.raw?X-Amz-Signature=SECRET123&X-Amz-Expires=3600';
+
+  test('is offered, asks for no guest name and no stop option, and sends the machine, the disk and its source', async () => {
+    const fake = installFakeApi(routes({ 'POST /plans': { status: 201, json: saved(imagePlan) } }));
+    render(<PlanMove />);
+    fireEvent.click(await radio('Physical machine'));
+    fireEvent.change(await screen.findByLabelText('Disk image link (HTTPS)'), { target: { value: secretUrl } });
+    fireEvent.change(screen.getByLabelText('Stock image of the guest'), { target: { value: 'ibm-ubuntu-24-04-3-minimal-amd64-2' } });
+    expect(screen.queryByLabelText('Name of the guest')).toBeNull();
+    expect(screen.queryByLabelText('Shut the guest down if it is running (needs a host)')).toBeNull();
+    expect(why()).toMatch(/machine/);
+    fireEvent.change(screen.getByLabelText('Machine booted from the boot image (user@host)'), { target: { value: 'v2v@10.0.0.9' } });
+    expect(why()).toBeFalsy();
+    fireEvent.change(screen.getByLabelText('Disk to move (optional)'), { target: { value: 'sda' } });
+    await next();
+    await screen.findByRole('heading', { name: 'Network' });
+    fireEvent.click(await radio('Choose subnet v2v-subnet'));
+    fireEvent.change(screen.getByLabelText('IP address'), { target: { value: '10.0.0.60' } });
+    await next();
+    await screen.findByRole('heading', { name: 'Proposed plan' });
+    await propose();
+    const body = bodyOf(fake, 'POST', '/plans');
+    expect(body).toMatchObject({ source: 'physical', image: secretUrl, kvmHost: 'v2v@10.0.0.9', bootDisk: 'sda' });
+    expect('vm' in body && body.vm).toBeFalsy();
+    expect('stopSource' in body).toBe(false);
+    expect(JSON.stringify(window.sessionStorage)).not.toContain('SECRET123');
+  });
+
+  test('can send the pasted description instead of a host', async () => {
+    const fake = installFakeApi(routes({ 'POST /plans': { status: 201, json: saved(imagePlan) } }));
+    render(<PlanMove />);
+    fireEvent.click(await radio('Physical machine'));
+    fireEvent.change(await screen.findByLabelText('Disk image link (HTTPS)'), { target: { value: secretUrl } });
+    fireEvent.change(screen.getByLabelText('Stock image of the guest'), { target: { value: 'ibm-ubuntu-24-04-3-minimal-amd64-2' } });
+    fireEvent.change(screen.getByLabelText('Output of v2v-p2v describe (instead of a machine)'), { target: { value: '{"version":1}' } });
+    expect(why()).toBeFalsy();
+    await next();
+    await screen.findByRole('heading', { name: 'Network' });
+    fireEvent.click(await radio('Choose subnet v2v-subnet'));
+    fireEvent.change(screen.getByLabelText('IP address'), { target: { value: '10.0.0.60' } });
+    await next();
+    await screen.findByRole('heading', { name: 'Proposed plan' });
+    await propose();
+    const body = bodyOf(fake, 'POST', '/plans');
+    expect(body).toMatchObject({ source: 'physical', kvmConfig: '{"version":1}' });
+    expect('kvmHost' in body).toBe(false);
   });
 });

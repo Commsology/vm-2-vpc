@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestnet"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestnet"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // fakeBootTools makes a folder of stand-ins for the boot loader tools inside the guest. Each one appends its name and
@@ -297,10 +297,10 @@ func TestSerialConsoleHandlesTrailingCommentsAndUnquotedValues(t *testing.T) {
 	}
 }
 
-func TestSerialConsoleRollsBackWhenAGrubDSnippetOverridesTheEdit(t *testing.T) {
+func TestSerialConsoleRollsBackWhenALaterGrubDSnippetOverridesTheEdit(t *testing.T) {
 	t.Parallel()
 	root := ubuntuGuest(t, "quiet")
-	writeFile(t, root, "etc/default/grub.d/90-override.cfg", "GRUB_CMDLINE_LINUX=\"fixed\"\n")
+	writeFile(t, root, "etc/default/grub.d/zzz-override.cfg", "GRUB_CMDLINE_LINUX=\"fixed\"\n")
 	before := readOr(filepath.Join(root, "etc/default/grub"))
 	tools, log, state := fakeBootTools(t, "update-grub")
 	res := runSerialFix(t, root, tools, log, state)
@@ -519,5 +519,28 @@ func TestFixGuestScriptWarnsAndSucceedsWhenTheRelabelFails(t *testing.T) {
 	}
 	if e, ok := help.Lookup("serial-console-relabel-failed"); !ok || e.Kind != help.Warning {
 		t.Error("the warning is not in the help table")
+	}
+}
+
+func TestSerialConsoleNoteNamesTheConsoleTheGuestFixSet(t *testing.T) {
+	t.Parallel()
+	out := func(string) (string, error) { return "VVR_SERIAL_CONSOLE=enabled\n", nil }
+	for _, c := range []struct {
+		name       string
+		fix        GuestFix
+		have, lack string
+	}{
+		{"virtual server", GuestFix{}, "console=ttyS0,115200 was added", "ttyS1"},
+		{"bare metal", GuestFix{BareMetal: true}, "console=ttyS1,115200n8 was added", "ttyS0"},
+	} {
+		s, _ := newSession(out)
+		msgs, err := s.FixGuest(context.Background(), "vdb", c.fix)
+		if err != nil || len(msgs) < 1 || msgs[0].Code != "note-serial-console-enabled" {
+			t.Fatalf("%s: msgs %v err %v", c.name, msgs, err)
+		}
+		m := msgs[0].Message
+		if !strings.Contains(m, c.have) || strings.Contains(m, c.lack) || strings.Contains(m, "%!") {
+			t.Errorf("%s: note %q", c.name, m)
+		}
 	}
 }

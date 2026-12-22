@@ -22,9 +22,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/ova"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/ova"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // Store is what an export reads. *store.FileStore satisfies it.
@@ -248,10 +248,11 @@ func folderNames(st Store, recs []store.Record) ([]string, error) {
 // without its query, user information and fragment, in plain and JSON-escaped form, and every secret part of the link is
 // hidden wherever it stands alone.
 func redactOVALink(redact func(string) string, rec store.Record) func(string) string {
-	if rec.Plan.OVA == nil || rec.Plan.OVA.URL == "" {
+	link := rec.Plan.FileLink()
+	if link == nil || link.URL == "" {
 		return redact
 	}
-	full := rec.Plan.OVA.URL
+	full := link.URL
 	safe := ova.SafeURL(full)
 	secrets := ova.Secrets(full)
 	if u, err := url.Parse(full); err == nil && u.User != nil {

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // loseWorker is the loss of the worker while the n-th streamed pass runs: the server is gone from VPC and answers nothing. The
@@ -92,6 +92,31 @@ func TestAgentWorkerLostIsReplacedAndTheNewReceiverRebuildsItsHashesFromTheVolum
 	}
 }
 
+func TestTheCompareAfterAReplacedWorkerIsToldItFinishesAnInterruptedCopyAndOnlyThatCompare(t *testing.T) {
+	a := newAgentWorld(t)
+	a.loseWorker(t, 1)
+	rec, err := a.run(t, agentPlan())
+	if err != nil || rec.Outcome.Status != store.StatusSucceeded {
+		t.Fatalf("move: %v %+v", err, rec.Outcome)
+	}
+	var resyncs, compares int
+	for _, c := range a.aw.commands {
+		if c.Op != guestlink.OpCompare {
+			if c.Resync {
+				t.Errorf("a %s command is marked as a resync", c.Op)
+			}
+			continue
+		}
+		compares++
+		if c.Resync {
+			resyncs++
+		}
+	}
+	if resyncs != 1 || compares < 1 {
+		t.Fatalf("compares %d, of them resyncs %d, want exactly 1 resync: %+v", compares, resyncs, a.aw.commands)
+	}
+}
+
 func TestAgentWorkerThatIsSilentButStillRunningIsNotReplaced(t *testing.T) {
 	a := newAgentWorld(t)
 	a.aw.statusErr = errors.New("connection reset")
@@ -132,5 +157,79 @@ func TestAgentWorkerLostAgainAndAgainEndsTheMoveAfterTwoReplacements(t *testing.
 	}
 	if a.count("CreateWorker") != 3 {
 		t.Fatalf("workers made: %d, want the first and two replacements", a.count("CreateWorker"))
+	}
+}
+
+// The agent is killed during its first copy and Windows or systemd starts it again within seconds. The control link of the
+// command ends, and the move waits for the agent to dial in and carries on with a compare that finishes the copy (#881).
+func TestAnAgentThatRestartsDuringTheFirstCopyIsWaitedForAndTheMoveCarriesOn(t *testing.T) {
+	a := newAgentWorld(t)
+	a.switchoverAfter(t, 2)
+	a.aw.failOp[guestlink.OpFirstCopy] = guestlink.LinkEnded
+	rec, err := a.run(t, agentPlan())
+	if err != nil || rec.Outcome.Status != store.StatusSucceeded {
+		t.Fatalf("move: %v %+v\ncalls: %v", err, rec.Outcome, a.calls)
+	}
+	if got := a.count("WaitAgent"); got != 2 {
+		t.Fatalf("the move waited %d times for the agent, want 2 (the install and the restart)", got)
+	}
+	ops := opNames(a.aw.ops())
+	if !strings.HasPrefix(ops, "first-copy compare pass") {
+		t.Fatalf("agent commands %q", ops)
+	}
+	if c := a.aw.commands[1]; c.Op != guestlink.OpCompare || !c.Resync {
+		t.Fatalf("the command after the restart is %+v, want a resync compare", c)
+	}
+	if a.count("CreateWorker") != 1 {
+		t.Fatalf("a worker was made again: %d", a.count("CreateWorker"))
+	}
+	found := false
+	for _, w := range rec.Warnings {
+		found = found || strings.Contains(w, "restarted")
+	}
+	if !found {
+		t.Fatalf("no warning says the agent restarted: %v", rec.Warnings)
+	}
+}
+
+func TestAnAgentThatKeepsDroppingItsLinkEndsTheMoveAfterThreeRestarts(t *testing.T) {
+	a := newAgentWorld(t)
+	a.aw.failOp[guestlink.OpFirstCopy] = guestlink.LinkEnded
+	a.aw.failOp[guestlink.OpCompare] = guestlink.LinkEnded
+	rec, err := a.run(t, agentPlan())
+	if err == nil || rec.Outcome.Status == store.StatusSucceeded {
+		t.Fatalf("the move went on: %v", err)
+	}
+	if got := a.count("WaitAgent"); got != 1+agentMaxRestarts {
+		t.Fatalf("waits %d, want %d", got, 1+agentMaxRestarts)
+	}
+	if help.CodeOf(err) != "agent-command-failed" || !strings.Contains(err.Error(), guestlink.LinkEnded) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// The server was rebooted between two passes: the agent that started afterwards has a new tracker and says so in its pass. The
+// move warns and compares every disk at once, without checking the tracker against what the reboot wrote (#940).
+func TestAPassThatReportsTheTrackerLostIsFollowedByACompareOfEveryDisk(t *testing.T) {
+	a := newAgentWorld(t)
+	a.switchoverAfter(t, 3)
+	a.aw.trackerLostAt = 1 // the first streamed pass
+	rec, err := a.run(t, agentPlan())
+	if err != nil || rec.Outcome.Status != store.StatusSucceeded {
+		t.Fatalf("move: %v %+v\ncalls: %v", err, rec.Outcome, a.calls)
+	}
+	ops := opNames(a.aw.ops())
+	if !strings.HasPrefix(ops, "first-copy pass compare pass") {
+		t.Fatalf("agent commands %q", ops)
+	}
+	if c := a.aw.commands[2]; c.Op != guestlink.OpCompare || !c.Resync {
+		t.Fatalf("the command after the lost tracker is %+v, want a resync compare", c)
+	}
+	found := false
+	for _, w := range rec.Warnings {
+		found = found || strings.Contains(w, "new write tracker")
+	}
+	if !found {
+		t.Fatalf("no warning says the tracker was lost: %v", rec.Warnings)
 	}
 }

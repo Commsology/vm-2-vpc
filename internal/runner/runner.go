@@ -18,13 +18,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/engine"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/settings"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/engine"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/settings"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // VeeamMoveLimit is the most Veeam moves v2vd runs at once from one VBR server, for the settings the page shows.

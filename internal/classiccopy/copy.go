@@ -8,13 +8,26 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
 )
 
 // StockImageBytes is the size of the stock image that a Classic move's boot volume is made from (64 GiB). A new volume holds
 // what that image left in its first StockImageBytes, so on the boot disk the gaps between the listed extents inside this
 // area are zeroed; everywhere else a byte that is not listed is not written, because the volume is blank there.
 const StockImageBytes = 64 << 30
+
+// Zeroing says which gaps between the listed extents of a disk are written as zeros, because the target holds old data there.
+type Zeroing uint8
+
+const (
+	// ZeroNone writes nothing in the gaps: the target is blank there (a data volume of a virtual server).
+	ZeroNone Zeroing = iota
+	// ZeroStockArea zeroes the gaps inside the first StockImageBytes: the boot volume of a virtual server.
+	ZeroStockArea
+	// ZeroAll zeroes every gap up to the disk's size: a bare metal drive holds the stock image's data and what the server held
+	// before the run, over its whole length.
+	ZeroAll
+)
 
 // chunk is the size of one read and one write.
 const chunk = 4 << 20
@@ -25,15 +38,18 @@ type Step struct {
 	Zero           bool
 }
 
-// Steps turns the listed extents of a disk of size bytes into what is written, in order. On a boot disk the gaps inside the
-// first StockImageBytes become zero steps (D326).
-func Steps(list []guestcopy.Extent, size uint64, boot bool) []Step {
+// Steps turns the listed extents of a disk of size bytes into what is written, in order. The gaps that zeroing names become
+// zero steps: on a boot disk of a virtual server those inside the first StockImageBytes (D326), on a bare metal drive all.
+func Steps(list []guestcopy.Extent, size uint64, zeroing Zeroing) []Step {
 	var out []Step
 	limit := min(size, uint64(StockImageBytes))
+	if zeroing == ZeroAll {
+		limit = size
+	}
 	cursor := uint64(0)
 	zero := func(to uint64) {
 		to = min(to, limit)
-		if boot && to > cursor {
+		if zeroing != ZeroNone && to > cursor {
 			out = append(out, Step{cursor, to - cursor, true})
 		}
 	}

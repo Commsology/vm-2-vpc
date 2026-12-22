@@ -7,10 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
 )
-
-const mib = 1 << 20
 
 // ext4Disk is a 12 MiB disk: a table, an ext4 partition at 1 MiB (8 MiB long, built by buildExt4) and an xfs partition at
 // 9 MiB (2 MiB long).

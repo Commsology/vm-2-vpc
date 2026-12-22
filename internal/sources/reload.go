@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // EnvFileVar names the variable that holds the path of v2vd's env file, which v2vd reads again at a reload for the

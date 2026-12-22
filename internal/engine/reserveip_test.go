@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // The planned address is the one VPC would hand the worker next, so only a reservation made before the worker

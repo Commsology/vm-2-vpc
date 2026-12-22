@@ -92,6 +92,30 @@ if [ -n "${DRIVER_FILES:-}" ]; then
   add_run "DRIVER_KERNEL='$DRIVER_KERNEL' DRIVER_MODE='$DRIVER_MODE' sh /tmp/vvr-bm-driver.sh"
   add_delete /tmp/vvr-bm-driver.sh
 fi
+# UEFI_FILES (bare metal only, biosToUefi: convert, D358) names the boot loader packages in UEFI_DIR, one per line; UEFI_PRESENT=1 with no
+# file says the guest has them all installed already (#860). They are
+# uploaded and bm-uefi-install.sh (UEFI_SCRIPT) installs them, mounts the EFI partition at /boot/efi and runs grub-install,
+# after the driver step and before guest-fix.sh, whose fallback loader step then finds the partition. The partition is
+# unmounted after the last step. V2V_UEFI_DIR is for the tests.
+if [ -n "${UEFI_FILES:-}" ] || [ -n "${UEFI_PRESENT:-}" ]; then
+  uefi_dir="${V2V_UEFI_DIR:-$UEFI_DIR}"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if [ ! -f "$uefi_dir/$f" ]; then
+      echo "VVR_BM_UEFI=failed:$f is not in the worker's package cache, so the boot loader cannot be installed"
+      exit 0
+    fi
+  done <<< "$UEFI_FILES"
+  printf '%s\n' "$UEFI_SCRIPT" > /tmp/vvr-bm-uefi.sh
+  add_mkdir /var/cache/v2v-bm-uefi
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    add_upload "$uefi_dir/$f" "/var/cache/v2v-bm-uefi/$f"
+  done <<< "$UEFI_FILES"
+  add_upload /tmp/vvr-bm-uefi.sh /tmp/vvr-bm-uefi.sh
+  if [ -n "${UEFI_PRESENT:-}" ]; then add_run "UEFI_PRESENT=1 sh /tmp/vvr-bm-uefi.sh"; else add_run "sh /tmp/vvr-bm-uefi.sh"; fi
+  add_delete /tmp/vvr-bm-uefi.sh
+fi
 add_upload /tmp/vvr-guest-fix.sh /tmp/vvr-guest-fix.sh
 # BARE_METAL is set to 1 for a bare metal target (spec 3.7) and empty otherwise; a virtual server move's command is unchanged.
 # A bare metal move's fixes run with no network in the appliance: the driver packages come from the worker's cache only.
@@ -108,6 +132,7 @@ if [ -n "${NET_TAR:-}" ] || [ -n "${NET_REMOVE:-}" ] || [ -n "${BARE_METAL:-}" ]
   add_relabel
   relabelled=yes
 fi
+if [ -n "${UEFI_FILES:-}" ] || [ -n "${UEFI_PRESENT:-}" ]; then add_run "umount /boot/efi || true"; fi
 if [ -n "$ROOT" ]; then
   # One guestfish session in remote-control mode: the shell reads the guest's mount points between commands.
   export LIBGUESTFS_BACKEND=direct
@@ -164,6 +189,7 @@ if [ -n "$ROOT" ]; then
   # the bare metal fixes (guest-fix.sh step 7) leave their own result
   if [ -n "${BARE_METAL:-}" ] && bm=$(gf cat /var/lib/v2v/bm-fix.result 2>/dev/null) && [ -n "$bm" ]; then printf '%s\n' "$bm"; fi
   if [ -n "${DRIVER_FILES:-}" ] && drv=$(gf cat /var/lib/v2v/bm-driver.result 2>/dev/null) && [ -n "$drv" ]; then printf '%s\n' "$drv"; fi
+  if { [ -n "${UEFI_FILES:-}" ] || [ -n "${UEFI_PRESENT:-}" ]; } && uefi=$(gf cat /var/lib/v2v/bm-uefi.result 2>/dev/null) && [ -n "$uefi" ]; then printf '%s\n' "$uefi"; fi
   gf umount-all
   exit 0
 fi
@@ -200,4 +226,8 @@ fi
 # The network card driver step (bm-driver-install.sh) leaves VVR_BM_DRIVER=installed:<kernel> or failed:<why>.
 if [ -n "${DRIVER_FILES:-}" ] && drv=$(LIBGUESTFS_BACKEND=direct virt-cat $KEY_ARGS -a "$BOOT_DEV" /var/lib/v2v/bm-driver.result 2>/dev/null) && [ -n "$drv" ]; then
   printf '%s\n' "$drv"
+fi
+# The boot loader step (bm-uefi-install.sh) leaves VVR_BM_UEFI=installed or failed:<why>.
+if { [ -n "${UEFI_FILES:-}" ] || [ -n "${UEFI_PRESENT:-}" ]; } && uefi=$(LIBGUESTFS_BACKEND=direct virt-cat $KEY_ARGS -a "$BOOT_DEV" /var/lib/v2v/bm-uefi.result 2>/dev/null) && [ -n "$uefi" ]; then
+  printf '%s\n' "$uefi"
 fi

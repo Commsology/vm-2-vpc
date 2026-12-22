@@ -15,7 +15,7 @@ import (
 	"github.com/IBM/go-sdk-core/v5/core"
 	"github.com/gorilla/websocket"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // bmAPI is a VPC API that answers the bare metal calls from canned answers and records the requests it gets.

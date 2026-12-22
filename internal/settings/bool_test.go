@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // Every on/off setting is read by one parser: Go's boolean words in any case, an empty value as off, anything else

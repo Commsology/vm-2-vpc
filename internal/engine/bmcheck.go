@@ -4,11 +4,11 @@ import (
 	"context"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestos"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/pkgmirror"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestos"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/pkgmirror"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // BareMetalChecker reads the copied disks of a guest bound for a bare metal server, with every device opened read only.
@@ -28,6 +28,48 @@ var bareMetalDriverPackages = map[string][]string{
 	"debian": {"linux-image-amd64@backports"},
 }
 
+// bareMetalUEFIPackages are the packages the conversion of a BIOS guest to UEFI boot (D358) adds: GRUB for UEFI, its
+// signed copy and the signed shim. They are fetched before switchover and installed with dpkg, like the driver packages;
+// only a system that uses dpkg has an entry (the plan refuses convert for another, D356).
+var bareMetalUEFIPackages = map[string][]string{
+	"ubuntu": {"grub-efi-amd64", "grub-efi-amd64-signed", "shim-signed"},
+	"debian": {"grub-efi-amd64", "grub-efi-amd64-signed", "shim-signed"},
+}
+
+// convertsBios says whether the plan has the tool convert a guest that boots by BIOS.
+func convertsBios(p plan.Plan) bool {
+	return p.Target.BareMetal != nil && p.Target.BareMetal.BiosToUEFIMode() == plan.BiosConvert && p.Guest.Firmware != "efi"
+}
+
+// gptHeaderBytes is what a GPT needs in front of the first partition: the protective MBR, the header and 32 sectors of
+// entries.
+const gptHeaderBytes = 34 * 512
+
+// uefiConversionRefusals says why a BIOS-only boot disk cannot be converted to UEFI boot, or nothing when it can (D358).
+// An MBR table is converted to GPT in place, which needs room in front of the first partition and changes every
+// partition's PARTUUID; a GPT table is kept, and the EFI partition added to it.
+func uefiConversionRefusals(g guestos.OS, f worker.BareMetalFacts) []error {
+	var errs []error
+	switch {
+	case f.Table != "msdos" && f.Table != "gpt":
+		errs = append(errs, help.Errorf("bm-uefi-table-unknown"))
+	case f.Table == "msdos" && f.FirstStart < gptHeaderBytes:
+		errs = append(errs, help.Errorf("bm-uefi-no-gap", f.FirstStart))
+	case f.Table == "msdos" && f.PartUUID:
+		errs = append(errs, help.Errorf("bm-uefi-partuuid"))
+	}
+	var missing []string
+	for _, p := range bareMetalUEFIPackages[g.System] {
+		if !f.PackageAvailable[p] {
+			missing = append(missing, p)
+		}
+	}
+	if len(missing) > 0 {
+		errs = append(errs, help.Errorf("bm-uefi-packages-unavailable", strings.Join(missing, ", "), sourcesReason(f)))
+	}
+	return errs
+}
+
 // checkBareMetalGuest runs the checks of spec 3.4 marked "after first copy" on the copied disks devs (the boot disk
 // first), while the source still runs. It writes nothing. needVMD is true when a data disk goes to a secondary drive
 // on a profile that needs the vmd driver. mirrors are the operator's own package mirrors (V2V_BM_PACKAGE_MIRRORS). It returns the facts it read, so the driver step knows the kernel, and an
@@ -42,13 +84,23 @@ func checkBareMetalGuest(ctx context.Context, c BareMetalChecker, p plan.Plan, d
 	if p.Target.BareMetal != nil {
 		mode = p.Target.BareMetal.NICDriverMode()
 	}
-	facts, err := c.BareMetalCheck(ctx, devs, root, bareMetalDriverPackages[g.System], worker.PackageSources{System: g.System, Mirrors: mirrors})
+	pkgs := bareMetalDriverPackages[g.System]
+	src := worker.PackageSources{System: g.System, Mirrors: mirrors}
+	if convertsBios(p) {
+		pkgs = append(append([]string{}, pkgs...), bareMetalUEFIPackages[g.System]...)
+		src.AlwaysAsk = true
+	}
+	facts, err := c.BareMetalCheck(ctx, devs, root, pkgs, src)
 	if err != nil {
 		return facts, err
 	}
 	var errs []error
 	if facts.EFI == "none" {
-		errs = append(errs, help.Errorf("bm-no-efi-partition"))
+		if convertsBios(p) {
+			errs = append(errs, uefiConversionRefusals(g, facts)...)
+		} else {
+			errs = append(errs, help.Errorf("bm-no-efi-partition"))
+		}
 	}
 	if len(facts.FstabDevices) > 0 {
 		errs = append(errs, help.Errorf("bm-fstab-device-names", strings.Join(facts.FstabDevices, ", ")))

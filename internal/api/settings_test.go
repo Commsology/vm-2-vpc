@@ -58,3 +58,26 @@ func TestSettingsCarryNoSecret(t *testing.T) {
 		t.Errorf("the filter did not run: %s", rec.Body)
 	}
 }
+
+func TestSettingsAreReadWhenAsked(t *testing.T) {
+	e := newEnv(t, 0)
+	host := "vc-one.example"
+	e.deps.Settings = Settings{VCenter: "start.example"}
+	e.deps.SettingsNow = func() Settings { return Settings{VCenter: host} }
+	e.h = New(e.deps)
+	read := func() string {
+		w := get(e.h, "/settings")
+		var s Settings
+		if err := json.Unmarshal(w.Body.Bytes(), &s); err != nil {
+			t.Fatal(err)
+		}
+		return s.VCenter
+	}
+	if got := read(); got != "vc-one.example" {
+		t.Fatalf("got %q", got)
+	}
+	host = "vc-two.example"
+	if got := read(); got != "vc-two.example" {
+		t.Fatalf("after a change got %q", got)
+	}
+}

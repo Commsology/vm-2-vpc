@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // maxNonSDPBootGB is the largest boot volume a profile other than sdp allows (spec section 9).
@@ -97,8 +97,9 @@ func proposeProfile(profiles []vpc.Profile, cpu, memoryMB int, firmware string, 
 }
 
 // minVolumeGB is the smallest capacity VPC accepts per volume profile. The tiered profiles, general-purpose and
-// custom start at 10 GB (tested: `ibmcloud is volume-profile general-purpose` gives 10 to 16000, finding B-3b);
-// sdp starts at 1 GB (cited: IBM Cloud docs, "Block Storage for VPC profiles", SDP 1 to 32,000 GB; not checked live).
+// custom start at 10 GB and sdp starts at 1 GB (tested: `ibmcloud is volume-profile <name>` in eu-de on 16 December
+// 2026 shows capacity and boot capacity minimums of 10 and 1; findings B-3b and R-disk-shrink-and-boot-volume-profiles).
+// CheckVolumeProfiles reads the maximums from the VPC API at plan time.
 var minVolumeGB = map[string]int{"general-purpose": 10, "5iops-tier": 10, "10iops-tier": 10, "custom": 10, "sdp": 1}
 
 // MinVolumeGB is the smallest capacity VPC accepts for a volume on a profile; 0 when the profile is not known.

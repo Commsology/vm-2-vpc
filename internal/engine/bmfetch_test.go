@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // A fetch onto a bare metal server writes the whole drive, so the worker counts the drive's bytes. The note about a
@@ -43,7 +43,7 @@ func TestABareMetalFetchShowsTheSizeOfTheSourceDiskNotTheDrive(t *testing.T) {
 
 // Each step of a cold bare metal move has a number of its own, in order.
 func TestTheStepsOfEveryBareMetalMoveHaveOneNumberEach(t *testing.T) {
-	for name, sd := range map[string]*stepSet{"cold": bmColdSteps, "ova": bmOVASteps, "hyperv": bmHyperVSteps, "ocpv": bmOCPVSteps} {
+	for name, sd := range map[string]*stepSet{"cold": bmColdSteps, "ova": bmOVASteps, "hyperv": bmHyperVSteps, "ocpv": bmOCPVSteps, "classic": bmClassicSteps} {
 		seen := map[int]string{}
 		last := 0
 		for _, s := range sd.order {

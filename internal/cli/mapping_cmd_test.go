@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/mapping"
+	"github.com/neil1taylor/vm-2-vpc/internal/mapping"
 )
 
 const mappingYAML = "name: lab\nnetworks:\n  VM Network: v2v-sn\ndatastores:\n  ds1: general-purpose\nresourceGroup: vsphere-2-vpc-rg\ntags:\n  - project:vsphere-2-vpc\n"

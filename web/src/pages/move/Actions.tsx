@@ -1,6 +1,7 @@
 import { InlineNotification, MenuButton, MenuItem, MenuItemDivider, Modal } from '@carbon/react';
 import { useRef, useState } from 'react';
 import { api, type MoveRecord, type MoveView } from '../../api';
+import { downloadBlob } from '../../download';
 import ErrorNotice from '../../components/ErrorNotice';
 import { statusOf } from '../../components/StatusTag';
 import { isSet } from '../../format';
@@ -57,8 +58,27 @@ export function useMoveActions(view: MoveView, refresh: () => Promise<void>, onE
   const [error, setError] = useState<unknown>(null);
   const [after, setAfter] = useState('');
   const sending = useRef(false);
-
   const running = status === 'running';
+  const [install, setInstall] = useState('');
+  const [fetching, setFetching] = useState(false);
+  const wantsAgent = running && rec.plan.sourceMode === 'agent';
+
+  /** Saves the move's agent file and shows the one command that installs it; the file's bytes are never shown. */
+  async function downloadAgent() {
+    setFetching(true);
+    setError(null);
+    setInstall('');
+    try {
+      const { filename, install: command, blob } = await api.agentFile(rec.id);
+      downloadBlob(filename, blob);
+      setInstall(command);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setFetching(false);
+    }
+  }
+
   const show: Record<Kind, boolean> = {
     switchover: running && isWarm(rec),
     cancel: running,
@@ -138,6 +158,7 @@ export function useMoveActions(view: MoveView, refresh: () => Promise<void>, onE
       {kinds.map((k) => (
         <MenuItem key={k} label={labels[k]} kind={k === 'cancel' || k === 'release' ? 'danger' : 'default'} onClick={() => setAsking(k)} />
       ))}
+      {wantsAgent && <MenuItem label="Download agent file" disabled={fetching} onClick={() => void downloadAgent()} />}
       {kinds.length > 0 && <MenuItemDivider />}
       <MenuItem label="Export" disabled={exporting} onClick={onExport} />
     </MenuButton>
@@ -145,6 +166,20 @@ export function useMoveActions(view: MoveView, refresh: () => Promise<void>, onE
   const notices = (
     <>
       {error !== null && <ErrorNotice error={error} />}
+      {install && (
+        <>
+          <InlineNotification
+            kind="info"
+            lowContrast
+            hideCloseButton
+            title="Run the agent file on the machine"
+            subtitle="The file is saved. It holds this move's credentials, so keep it private and delete it after the move. On the machine, run:"
+          />
+          <p>
+            <code>{install}</code>
+          </p>
+        </>
+      )}
       {after && <InlineNotification kind="info" lowContrast hideCloseButton title="The move carries on" subtitle={after} />}
     </>
   );

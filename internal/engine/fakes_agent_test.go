@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestpush"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestpush"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
 )
 
 // fakeAgentWorker is the fake worker that can also receive an agent's copy. A command runs for runningPolls polls and then
@@ -18,12 +18,16 @@ type fakeAgentWorker struct {
 	*fakeWorker
 	clock *fakeClock
 
-	amu          sync.Mutex
-	jobs         []AgentReceiver
-	allowed      []string
-	commands     []guestlink.Command
-	commandAt    []time.Time
-	stops        int
+	amu       sync.Mutex
+	jobs      []AgentReceiver
+	allowed   []string
+	commands  []guestlink.Command
+	commandAt []time.Time
+	stops     int
+	// onStopReceiver runs when the receiver is stopped, which is after the final pass was confirmed
+	onStopReceiver func()
+	// stopNotes, when set, are the notes of the confirmed stop's report, which the status then shows
+	stopNotes    []string
 	connectErr   error
 	startErr     map[guestlink.Op]error
 	statusErr    error
@@ -56,6 +60,9 @@ type fakeAgentWorker struct {
 	checks []guestlink.Command
 	// onReceiver runs when a receiver is started, with the job
 	onReceiver func(job AgentReceiver)
+	// trackerLostAt is the number of passes done (the first copy is 1) when a pass command arrives that says the tracker was lost
+	// and sends nothing; 0 is never
+	trackerLostAt int
 }
 
 type agentOutcome struct {
@@ -100,6 +107,9 @@ func (f *fakeAgentWorker) StopAgentReceiver(ctx context.Context) ([]uint64, erro
 	f.stops++
 	cleared := f.cleared
 	f.amu.Unlock()
+	if f.onStopReceiver != nil {
+		f.onStopReceiver()
+	}
 	return cleared, f.w.log("StopAgentReceiver")
 }
 
@@ -157,6 +167,10 @@ func (f *fakeAgentWorker) outcome(cmd guestlink.Command) *agentOutcome {
 		f.passes = 1
 		return &agentOutcome{report: rep}
 	}
+	if cmd.Op == guestlink.OpPass && f.trackerLostAt > 0 && f.passes == f.trackerLostAt {
+		f.passes++
+		return &agentOutcome{report: guestlink.Report{Pass: f.passes - 1, TrackerLost: true}}
+	}
 	rep := guestlink.Report{Bytes: 100 * 1000 * 1000, Took: 10 * time.Second}
 	if f.took > 0 {
 		rep.Took = f.took
@@ -190,6 +204,9 @@ func (f *fakeAgentWorker) AgentStatus(ctx context.Context) (AgentStatus, error) 
 	defer f.amu.Unlock()
 	if f.statusErr != nil {
 		return AgentStatus{}, f.statusErr
+	}
+	if f.stopNotes != nil {
+		return AgentStatus{Report: guestlink.Report{Final: true, Notes: f.stopNotes}}, nil
 	}
 	if f.pending == nil {
 		return AgentStatus{}, errors.New("no command was started")
@@ -225,6 +242,8 @@ type fakeCutover struct {
 	halts bool
 	// stopDeadline and releaseDeadline are the deadlines of the contexts the calls were given
 	stopDeadline, releaseDeadline time.Time
+	// onStop runs inside Stop with the stop's context, as the agent's final pass does; its error is Stop's
+	onStop func(ctx context.Context) error
 }
 
 func (f *fakeCutover) Stop(ctx context.Context, link AgentControl, p plan.Plan) error {
@@ -235,6 +254,11 @@ func (f *fakeCutover) Stop(ctx context.Context, link AgentControl, p plan.Plan) 
 	f.cmu.Unlock()
 	if lerr := f.c.log("CutoverStop"); lerr != nil {
 		return lerr
+	}
+	if f.onStop != nil {
+		if serr := f.onStop(ctx); serr != nil {
+			return serr
+		}
 	}
 	if f.halts && err == nil {
 		f.c.api.mu.Lock()

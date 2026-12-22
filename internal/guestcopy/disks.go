@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
 )
 
 // Disk is a whole physical disk of the guest with what the first copy needs to know about it.
@@ -176,38 +176,52 @@ func unescape(s string) string {
 // configDiskMax is the size of Classic's metadata disk: 64 MiB and 16 KiB, 67125248 bytes (D232, #636).
 const configDiskMax = 64<<20 + 16<<10
 
-// IsConfigDisk says whether a disk of size bytes is the Classic config disk: no bigger than 64 MiB and a filesystem
-// labelled config-2 (FAT, ISO 9660 or ext). Role decides, not the device name.
+// smallestPlannedDisk is the smallest disk a plan can list: --machine-disk-gb takes whole gigabytes of 1 or more.
+const smallestPlannedDisk = 1 << 30
+
+// IsConfigDisk says whether a disk of size bytes is a disk the move leaves out (D232, D460): a configuration disk of no
+// more than 64 MiB with a filesystem (FAT, ISO 9660 or ext) labelled config-2 (Classic) or cidata (cloud-init NoCloud, on
+// every VPC server), or a swap area smaller than the smallest disk a plan lists. Role decides, not the device name.
 func IsConfigDisk(r io.ReaderAt, size uint64) bool {
-	if size > configDiskMax {
+	if size > configDiskMax && size >= smallestPlannedDisk {
 		return false
 	}
 	buf := make([]byte, 0x8028+32)
 	n, _ := r.ReadAt(buf, 0)
 	buf = buf[:n]
+	if len(buf) >= 4096 && string(buf[4086:4096]) == "SWAPSPACE2" && size < smallestPlannedDisk {
+		return true
+	}
+	if size > configDiskMax {
+		return false
+	}
 	label := func(off, length int) string {
 		if off+length > len(buf) {
 			return ""
 		}
 		return strings.TrimRight(string(bytes.TrimRight(buf[off:off+length], "\x00")), " ")
 	}
-	const want = "config-2"
+	var got string
 	switch {
 	case len(buf) >= 0x8006 && string(buf[0x8001:0x8006]) == "CD001":
-		return label(0x8028, 32) == want
+		got = label(0x8028, 32)
 	case len(buf) > 1082 && buf[1080] == 0x53 && buf[1081] == 0xEF:
-		return label(1144, 16) == want
+		got = label(1144, 16)
 	case len(buf) > 90 && string(buf[82:87]) == "FAT32":
-		return label(71, 11) == want
+		got = label(71, 11)
 	case len(buf) > 62 && string(buf[54:57]) == "FAT":
-		return label(43, 11) == want
+		got = label(43, 11)
 	}
-	return false
+	return got == "config-2" || strings.EqualFold(got, "cidata")
 }
 
 // bootDiskSlack is how much larger than Classic reports a guest's disk may be: Classic says 25 GB for a boot disk that is
-// a few KiB bigger (#577, #632).
+// a few KiB bigger (#577, #632). A hardware RAID volume of a bare metal server is bigger by more, because Classic gives its
+// size as a round decimal figure ("4 TB" for 4000225165312 bytes), so the slack also grows by 0.01% of the planned size.
 const bootDiskSlack = 16 << 20
+
+// slackFor is the most that a disk of the planned size may be larger than the plan says.
+func slackFor(planned uint64) uint64 { return bootDiskSlack + planned/10000 }
 
 // Assign pairs the disks the guest has, minus its config disk, with the sizes the plan lists, by size, because device
 // names differ between boots. A planned size that no disk has exactly takes a disk that is larger by at most bootDiskSlack.
@@ -221,17 +235,21 @@ func Assign(disks []Disk, planned []uint64) ([]Disk, error) {
 	// data disk of exactly the planned size is not taken for it
 	if len(planned) > 0 {
 		for j, d := range disks {
-			if d.Size >= planned[0] && d.Size-planned[0] <= bootDiskSlack && slices.ContainsFunc(d.Parts, func(p Partition) bool { return p.Mount == "/" }) {
+			if d.Size >= planned[0] && d.Size-planned[0] <= slackFor(planned[0]) && slices.ContainsFunc(d.Parts, func(p Partition) bool { return p.Mount == "/" }) {
 				taken[j], done[0], out[0] = true, true, d
 				break
 			}
 		}
 	}
 	// slack is 0 for the exact sizes, which go first so that a close size never takes a disk that is an exact match
-	for _, slack := range []uint64{0, bootDiskSlack} {
+	for _, loose := range []bool{false, true} {
 		for i, size := range planned {
 			if done[i] {
 				continue
+			}
+			slack := uint64(0)
+			if loose {
+				slack = slackFor(size)
 			}
 			for j, d := range disks {
 				if !taken[j] && d.Size >= size && d.Size-size <= slack {
@@ -254,7 +272,7 @@ func Assign(disks []Disk, planned []uint64) ([]Disk, error) {
 	return out, nil
 }
 
-// WithoutConfigDisk drops the Classic config disk (D232). open is guestlink.OpenSource: read-only, never writable.
+// WithoutConfigDisk drops the disks IsConfigDisk names (D232, D460). open is guestlink.OpenSource: read-only, never writable.
 func WithoutConfigDisk(disks []Disk, open func(path string) (*guestlink.Source, error)) ([]Disk, error) {
 	var out []Disk
 	for _, d := range disks {

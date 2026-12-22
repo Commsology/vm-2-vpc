@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# First-boot step of the v2v boot image. It reads the settings the customer put on the image's first (FAT) partition,
+# makes the SSH host keys, and prints the host key fingerprints on the machine's screen so the customer can check them
+# from the SSH side. It never touches a disk other than the image's own medium.
+set -euo pipefail
+CONF=/boot/efi/v2v-p2v
+KEYS=/home/v2v/.ssh/authorized_keys
+
+mkdir -p /home/v2v/.ssh
+if [ -s "$CONF/authorized_keys" ]; then
+  install -o v2v -g v2v -m 0600 "$CONF/authorized_keys" "$KEYS"
+fi
+chown -R v2v:v2v /home/v2v/.ssh
+chmod 0700 /home/v2v/.ssh
+
+# an address by hand, for a machine whose network has no DHCP
+if [ -s "$CONF/network.yaml" ]; then
+  install -m 0600 "$CONF/network.yaml" /etc/netplan/60-v2v-static.yaml
+  netplan apply || true
+fi
+
+ssh-keygen -A
+mkdir -p /etc/issue.d
+{
+  echo
+  echo "v2v boot image: log in as v2v with the key you put in v2v-p2v/authorized_keys. SSH host key fingerprints:"
+  for f in /etc/ssh/ssh_host_ed25519_key.pub /etc/ssh/ssh_host_ecdsa_key.pub /etc/ssh/ssh_host_rsa_key.pub; do
+    ssh-keygen -l -f "$f" | sed 's/^/  /'
+  done
+  echo
+} > /etc/issue.d/v2v-p2v.issue
+[ -w /dev/console ] && cat /etc/issue.d/v2v-p2v.issue > /dev/console || true
+if [ -s "$KEYS" ]; then echo "login key installed"; else echo "no v2v-p2v/authorized_keys on the image: nobody can log in" >&2; fi

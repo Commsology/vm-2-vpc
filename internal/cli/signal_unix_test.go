@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/engine"
+	"github.com/neil1taylor/vm-2-vpc/internal/engine"
 )
 
 func TestSIGTERMEndsTheProcessWithoutCancellingAWarmMove(t *testing.T) {

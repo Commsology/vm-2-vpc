@@ -5,8 +5,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/ova"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/ova"
 )
 
 // DefaultScratchGB is the scratch space a worker has for an OVA when worker.scratchGB is not set: the volume the worker
@@ -31,6 +31,11 @@ type OVA struct {
 	SHA256 string `yaml:"sha256,omitempty" json:"sha256,omitempty"`
 	// TotalFileBytes is the size of the OVA file when the plan was made.
 	TotalFileBytes int64 `yaml:"totalFileBytes,omitempty" json:"totalFileBytes,omitempty"`
+	// Format is the format of a disk image, one of ova.ImageFormats; an OVA has none.
+	Format string `yaml:"format,omitempty" json:"format,omitempty"`
+	// VirtualBytes is the size a disk image has as a disk, read from its header when the plan was made; the worker
+	// refuses a file whose size differs. An OVA has none.
+	VirtualBytes int64 `yaml:"virtualBytes,omitempty" json:"virtualBytes,omitempty"`
 	// LargestDiskBytes is the size of the largest disk file in the OVA when the plan was made. The worker holds that file
 	// beside the OVA while it writes the disk, so the scratch space must hold both.
 	LargestDiskBytes int64 `yaml:"largestDiskBytes,omitempty" json:"largestDiskBytes,omitempty"`
@@ -44,6 +49,11 @@ func (p Plan) Redacted() Plan {
 		o.URL = ova.SafeURL(o.URL)
 		p.OVA = &o
 	}
+	if p.Image != nil {
+		o := *p.Image
+		o.URL = ova.SafeURL(o.URL)
+		p.Image = &o
+	}
 	return p
 }
 
@@ -55,6 +65,11 @@ func (p Plan) WithOVAURL(full string) Plan {
 		o.URL = full
 		p.OVA = &o
 	}
+	if p.Image != nil && p.Image.URL != full && p.Image.URL == ova.SafeURL(full) {
+		o := *p.Image
+		o.URL = full
+		p.Image = &o
+	}
 	return p
 }
 
@@ -65,6 +80,10 @@ func (p Plan) WithSavedOVA(saved OVA) Plan {
 	if p.OVA != nil && p.OVA.URL == ova.SafeURL(saved.URL) {
 		o := saved
 		p.OVA = &o
+	}
+	if p.Image != nil && p.Image.URL == ova.SafeURL(saved.URL) {
+		o := saved
+		p.Image = &o
 	}
 	return p
 }
@@ -174,8 +193,12 @@ func (p Plan) checkFileSourceGuest() []error {
 // ovaWarnings is what a person should know about an OVA plan that is not refused.
 func (p Plan) ovaWarnings() []help.Message {
 	var warns []help.Message
-	if p.Target.IP != "" {
-		warns = append(warns, help.New("plan-ova-address-unchecked", p.Target.IP))
+	kind, code := "an OVA", "plan-ova-address-unchecked"
+	if p.SourceKind() == SourceImage {
+		kind, code = "an image", "plan-image-address-unchecked"
 	}
-	return append(warns, help.New("plan-mac-changes", "not recorded in an OVA plan"))
+	if p.Target.IP != "" {
+		warns = append(warns, help.New(code, p.Target.IP))
+	}
+	return append(warns, help.New("plan-mac-changes", "not recorded in "+kind+" plan"))
 }

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guesttrack"
+	"github.com/neil1taylor/vm-2-vpc/internal/guesttrack"
 )
 
 // Next returns the generation after g, skipping 0 (a stamp of 0 means never written). It is the Linux rule.
@@ -158,4 +158,20 @@ func (c *Core) Untrusted(i int) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return i >= 0 && i < len(c.untrusted) && c.untrusted[i]
+}
+
+// Dirty is how many bytes of disk i are stamped with the current generation.
+func (c *Core) Dirty(i int) uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if i < 0 || i >= len(c.stamps) {
+		return 0
+	}
+	var n uint64
+	for _, s := range c.stamps[i] {
+		if s == c.gen {
+			n++
+		}
+	}
+	return n * guesttrack.BlockSize
 }

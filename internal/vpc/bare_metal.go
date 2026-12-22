@@ -16,7 +16,7 @@ import (
 	"github.com/IBM/vpc-go-sdk/vpcv1"
 	"github.com/gorilla/websocket"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // BareMetalDrives is a group of drives of one size on a bare metal profile.

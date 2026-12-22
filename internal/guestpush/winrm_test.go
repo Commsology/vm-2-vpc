@@ -23,7 +23,8 @@ import (
 
 	"github.com/masterzen/winrm"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestwin"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // fakeShell stands for the Windows server's WinRM shell: it records every script and its input, and answers with
@@ -219,3 +220,114 @@ func TestPushWindowsNeverSendsThePasswordToAnAddressThatIsNotPrivate(t *testing.
 }
 
 const testAddr = "10.0.0.5:5986"
+
+// The look for the leftover of a removed agent only reads: it names the agent's program file and ledger, and changes nothing. It
+// finds a leftover when the program file is there and the ledger is not, the same condition the agent's own install refuses (#910).
+func TestWindowsLeftoverReadsTheProgramFileAndTheLedgerAndChangesNothing(t *testing.T) {
+	sh := &fakeShell{run: func(string) (string, string, int) { return "leftover\r\n", "", 0 }}
+	left, err := windowsLeftover(t.Context(), sh, testAddr, []string{testPassword})
+	if err != nil || !left {
+		t.Fatalf("left %v err %v", left, err)
+	}
+	if len(sh.scripts) != 1 {
+		t.Fatalf("%d scripts", len(sh.scripts))
+	}
+	s := sh.scripts[0]
+	if !strings.Contains(s, WindowsInstalledPath) || !strings.Contains(s, WindowsLedgerPath) {
+		t.Fatalf("the script does not name the program file and the ledger: %q", s)
+	}
+	for _, change := range []string{"Remove-Item", "Set-", "New-Item", "Out-File", "Add-Content", "Stop-", "Start-", "& "} {
+		if strings.Contains(s, change) {
+			t.Fatalf("the look changes something (%q): %q", change, s)
+		}
+	}
+}
+
+func TestWindowsLeftoverIsFalseWhenTheServerSaysClear(t *testing.T) {
+	sh := &fakeShell{run: func(string) (string, string, int) { return "clear\r\n", "", 0 }}
+	if left, err := windowsLeftover(t.Context(), sh, testAddr, nil); err != nil || left {
+		t.Fatalf("left %v err %v", left, err)
+	}
+}
+
+func TestWindowsLeftoverFailsWhenTheScriptFails(t *testing.T) {
+	sh := &fakeShell{run: func(string) (string, string, int) { return "", "access denied", 1 }}
+	if _, err := windowsLeftover(t.Context(), sh, testAddr, nil); err == nil {
+		t.Fatal("a failed script was read as an answer")
+	}
+}
+
+// The names the look checks are the ones the agent installs under.
+func TestWindowsLeftoverNamesAreTheOnesTheAgentInstallsUnder(t *testing.T) {
+	if WindowsInstalledPath != guestwin.DataDir+`\`+guestwin.BinaryName || WindowsLedgerPath != guestwin.DataDir+`\`+guestwin.LedgerName {
+		t.Fatalf("%q %q", WindowsInstalledPath, WindowsLedgerPath)
+	}
+}
+
+func TestWindowsLeftoverSendsNothingToAServerShowingAnotherCertificateThanTheOneGiven(t *testing.T) {
+	addr, _, requests := winrmServer(t, http.StatusUnauthorized)
+	left, err := WindowsLeftover(t.Context(), addr, strings.Repeat("ab", 32), []byte(testPassword))
+	if help.CodeOf(err) != "agent-certificate-mismatch" || left || requests.Load() != 0 {
+		t.Fatalf("left %v, code %q, requests %d: %v", left, help.CodeOf(err), requests.Load(), err)
+	}
+}
+
+func TestPushWindowsNamesDefenderAndBothFixesWhenWindowsRefusesTheStagedFile(t *testing.T) {
+	sh := &fakeShell{run: func(string) (string, string, int) {
+		return "", "Program 'v2v-guest.exe' failed to run: Operation did not complete successfully because the file contains a virus or potentially unwanted software.", 1
+	}}
+	_, err := pushWindows(t.Context(), sh, testAddr, moveFile(t).Data, []string{testPassword})
+	if help.CodeOf(err) != "agent-removed-by-defender" {
+		t.Fatalf("err = %v", err)
+	}
+	for _, want := range []string{"Defender", "signed", "exclusion"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("message lacks %q: %v", want, err)
+		}
+	}
+	// an exclusion on a staging folder or a wildcard would let any local user plant a file Defender does not scan
+	for _, bad := range []string{"v2v-stage", "*"} {
+		if strings.Contains(err.Error(), bad) {
+			t.Errorf("message recommends excluding %q: %v", bad, err)
+		}
+	}
+	if strings.Index(err.Error(), "signed") > strings.Index(err.Error(), "exclusion") {
+		t.Errorf("the signed build must come before the exclusion, which is the fallback: %v", err)
+	}
+}
+
+func TestPushWindowsStagesInAFolderOnlySystemAndAdministratorsCanWrite(t *testing.T) {
+	sh := &fakeShell{}
+	if _, err := pushWindows(t.Context(), sh, testAddr, moveFile(t).Data, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := sh.scripts[0]
+	for _, want := range []string{"SetAccessRuleProtection($true,$false)", "S-1-5-18", "S-1-5-32-544", "CreateDirectory($d,$sec)"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("staging script lacks %q", want)
+		}
+	}
+	if strings.Contains(strings.ToLower(s), "mppreference") {
+		t.Error("the push must never change Defender's settings")
+	}
+}
+
+func TestPushWindowsKeepsTheInstallsOwnDefenderMessageAsTheCode(t *testing.T) {
+	sh := &fakeShell{run: func(string) (string, string, int) {
+		return "", "v2v-guest: Windows Defender removed or blocked the agent (C:\\ProgramData\\v2v-guest\\v2v-guest.exe: the agent's file is missing)", 1
+	}}
+	_, err := pushWindows(t.Context(), sh, testAddr, moveFile(t).Data, nil)
+	if help.CodeOf(err) != "agent-removed-by-defender" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestUninstallWindowsNamesDefenderWhenWindowsBlocksTheUninstall(t *testing.T) {
+	sh := &fakeShell{run: func(string) (string, string, int) {
+		return "", "the file contains a virus or potentially unwanted software", 1
+	}}
+	_, err := uninstallWindows(t.Context(), sh, testAddr, nil)
+	if err == nil || !strings.Contains(err.Error(), "Defender") || !strings.Contains(err.Error(), "uninstall") {
+		t.Fatalf("err = %v", err)
+	}
+}

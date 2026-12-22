@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"embed"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // embedded holds internal/moves/embed. The directory always contains the committed PLACEHOLDER file, so the package
@@ -61,6 +61,16 @@ func checkAgent(b []byte) error {
 // agent move appends its settings to a copy and pushes it to the source; with none, the engine refuses an agent move.
 func embeddedGuest() []byte {
 	b, err := embedded.ReadFile("embed/v2v-guest-linux")
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// embeddedGuestWindows returns the v2v-guest.exe for Windows built into this program, or nil when `make build` did not make one.
+// An agent move of a Windows server appends its settings to a copy and pushes it; with none, the engine refuses it.
+func embeddedGuestWindows() []byte {
+	b, err := embedded.ReadFile("embed/v2v-guest-windows.exe")
 	if err != nil {
 		return nil
 	}

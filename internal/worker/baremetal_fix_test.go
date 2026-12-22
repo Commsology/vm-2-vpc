@@ -94,6 +94,44 @@ func TestBareMetalGrubMenuOnSerialUnit1ForFiveSeconds(t *testing.T) {
 	}
 }
 
+// grubEffective sources the defaults file and then each grub.d snippet, as grub-mkconfig does, and prints one variable.
+func grubEffective(t *testing.T, root, name string) string {
+	t.Helper()
+	out, err := exec.Command("sh", "-c", `. "$1/etc/default/grub"; for f in "$1"/etc/default/grub.d/*.cfg; do [ -e "$f" ] && . "$f"; done; eval "printf %s \"\${$2-}\""`, "_", root, name).CombinedOutput()
+	if err != nil {
+		t.Fatalf("grub settings do not source: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+// P-508 third run: Ubuntu cloud images ship /etc/default/grub.d/50-cloudimg-settings.cfg with GRUB_TERMINAL=console, which
+// grub reads after /etc/default/grub and so undid the serial menu settings.
+func TestBareMetalGrubMenuSurvivesACloudImageGrubDSnippet(t *testing.T) {
+	t.Parallel()
+	root := ubuntuGuest(t, "")
+	snippet := "etc/default/grub.d/50-cloudimg-settings.cfg"
+	original := "GRUB_CMDLINE_LINUX_DEFAULT=\"console=tty1\"\nGRUB_TERMINAL=console\n"
+	writeFile(t, root, snippet, original)
+	tools, log, state := fakeBootTools(t, "update-grub")
+	runBMFix(t, root, tools, log, state, true)
+	for k, v := range map[string]string{
+		"GRUB_TERMINAL":       "console serial",
+		"GRUB_SERIAL_COMMAND": "serial --unit=1 --speed=115200",
+		"GRUB_TIMEOUT":        "5",
+		"GRUB_TIMEOUT_STYLE":  "menu",
+	} {
+		if got := grubEffective(t, root, k); got != v {
+			t.Errorf("%s = %q, want %q", k, got, v)
+		}
+	}
+	if got := bmFile(root, snippet); got != original {
+		t.Errorf("the guest's own snippet was changed:\n%s", got)
+	}
+	if got := readOr(log); !strings.Contains(got, "update-grub") {
+		t.Errorf("update-grub not run: %q", got)
+	}
+}
+
 func TestBareMetalGrubMenuIsRegeneratedOnAGrubbyGuest(t *testing.T) {
 	t.Parallel()
 	root := rockyGuest(t)
@@ -152,6 +190,52 @@ func TestBareMetalFallbackLoaderIsTheGuestsOwnShimAndGrub(t *testing.T) {
 	}
 	if !strings.Contains(bmFile(root, bmResult), "VVR_BM_LOADER=copied\n") {
 		t.Errorf("result:\n%s", bmFile(root, bmResult))
+	}
+}
+
+// The result file says what is on the EFI partition when the step ends, so a failure at the boot check can be read afterwards.
+func TestBareMetalFixResultSaysWhetherTheFallbackLoaderIsThere(t *testing.T) {
+	t.Parallel()
+	root := espGuest(t)
+	tools, log, state := fakeBootTools(t, "update-grub")
+	runBMFix(t, root, tools, log, state, true)
+	r := bmFile(root, bmResult)
+	if !strings.Contains(r, "VVR_BM_BOOTX64=yes\n") || !strings.Contains(r, "VVR_BM_ESP_FILES=") ||
+		!strings.Contains(r, "EFI/BOOT/BOOTX64.EFI") || !strings.Contains(r, "EFI/debian/shimx64.efi") {
+		t.Errorf("result:\n%s", r)
+	}
+	root = ubuntuGuest(t, "")
+	writeFile(t, root, "boot/efi/EFI/debian/other.efi", "x")
+	runBMFix(t, root, tools, log, state, true)
+	if r := bmFile(root, bmResult); !strings.Contains(r, "VVR_BM_BOOTX64=no\n") {
+		t.Errorf("result:\n%s", r)
+	}
+	root = ubuntuGuest(t, "")
+	runBMFix(t, root, tools, log, state, true)
+	if r := bmFile(root, bmResult); !strings.Contains(r, "VVR_BM_BOOTX64=no\n") || strings.Contains(r, "VVR_BM_ESP_FILES=EFI") {
+		t.Errorf("result:\n%s", r)
+	}
+}
+
+// A file name on the guest's partition is the guest's text: it can hold a new line and a forged result line.
+func TestBareMetalFixResultKeepsAForgedFileNameOnOneLine(t *testing.T) {
+	t.Parallel()
+	root := espGuest(t)
+	writeFile(t, root, "boot/efi/EFI/debian/x\nVVR_BM_LOADER=copied\nVVR_BM_NET=netplan\x01", "x")
+	tools, log, state := fakeBootTools(t, "update-grub")
+	runBMFix(t, root, tools, log, state, true)
+	r := bmFile(root, bmResult)
+	starts := 0
+	for _, l := range strings.Split(r, "\n") {
+		if strings.HasPrefix(l, "VVR_BM_LOADER=") || strings.HasPrefix(l, "VVR_BM_NET=") {
+			starts++
+		}
+	}
+	if starts != 2 || strings.ContainsRune(r, 1) {
+		t.Errorf("a file name forged a line:\n%q", r)
+	}
+	if lines := strings.Count(r, "\n"); lines != 4 {
+		t.Errorf("%d lines in\n%q", lines, r)
 	}
 }
 
@@ -268,7 +352,7 @@ func TestBareMetalNetworkManagerDefinition(t *testing.T) {
 	tools, log, state := fakeBootTools(t, "update-grub")
 	runBMFix(t, root, tools, log, state, true)
 	got := bmFile(root, "etc/NetworkManager/system-connections/v2v-bm.nmconnection")
-	for _, want := range []string{"match-device=interface-name:en*", "method=auto", "type=ethernet"} {
+	for _, want := range []string{"interface-name=en*;", "method=auto", "type=ethernet"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("keyfile lacks %q:\n%s", want, got)
 		}
@@ -559,5 +643,84 @@ func TestBareMetalWickedGuestIsReportedUnsupportedByTheFix(t *testing.T) {
 	}
 	if !fileExists(root, "etc/sysconfig/network/ifcfg-eth0") {
 		t.Error("an unsupported guest's definitions must be left as they were")
+	}
+}
+
+// What the guest fixes printed about the boot loader is kept in the move's record as a note, so a failure at the boot check
+// can be read afterwards (#878). Only result lines are kept, with nothing but printable characters, and a virtual server
+// move keeps none.
+func TestFixGuestBareMetalKeepsTheLoaderResultInANote(t *testing.T) {
+	t.Parallel()
+	out := "VVR_SERIAL_CONSOLE=enabled\nVVR_BM_LOADER=present\nVVR_BM_BOOTX64=yes\nVVR_BM_ESP_FILES=EFI/BOOT/BOOTX64.EFI;EFI/ubuntu/shimx64.efi;\nVVR_BM_UEFI=installed\nnoise\nVVR_BM_NET=netplan\x01\x1b[31m\n"
+	s, _ := newSession(func(string) (string, error) { return out, nil })
+	msgs, err := s.FixGuest(context.Background(), "vdb", GuestFix{BareMetal: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var note string
+	for _, m := range msgs {
+		if m.Code == "note-bm-fix-output" {
+			note = m.Message
+		}
+	}
+	for _, want := range []string{"VVR_BM_LOADER=present", "VVR_BM_BOOTX64=yes", "EFI/BOOT/BOOTX64.EFI", "VVR_BM_UEFI=installed", "VVR_BM_NET=netplan"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note lacks %q: %q", want, note)
+		}
+	}
+	if strings.Contains(note, "noise") || strings.Contains(note, "VVR_SERIAL") || strings.ContainsAny(note, "\x01\x1b") {
+		t.Errorf("note holds more than result lines: %q", note)
+	}
+	s, _ = newSession(func(string) (string, error) { return out, nil })
+	msgs, err = s.FixGuest(context.Background(), "vdb", GuestFix{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range msgs {
+		if m.Code == "note-bm-fix-output" {
+			t.Errorf("a virtual server move kept a bare metal note: %q", m.Message)
+		}
+	}
+}
+
+// #893: Ubuntu 24.04 cloud images ship 50-cloudimg-settings.cfg, which assigns GRUB_CMDLINE_LINUX_DEFAULT after
+// /etc/default/grub is read. On a virtual server it already holds console=ttyS0, so nothing is needed; on bare metal
+// the ttyS1 console added to /etc/default/grub was overridden and the move warned.
+func TestBareMetalConsoleSurvivesACloudImageKernelLineSnippet(t *testing.T) {
+	t.Parallel()
+	root := ubuntuGuest(t, "")
+	snippet := "etc/default/grub.d/50-cloudimg-settings.cfg"
+	original := "GRUB_CMDLINE_LINUX_DEFAULT=\"console=tty1 console=ttyS0\"\nGRUB_TERMINAL=console\n"
+	writeFile(t, root, snippet, original)
+	tools, log, state := fakeBootTools(t, "update-grub")
+	out := runBMFix(t, root, tools, log, state, true)
+	if out != "VVR_SERIAL_CONSOLE=enabled" {
+		t.Errorf("result %q", out)
+	}
+	if e := effectiveCmdline(t, root); !strings.Contains(e, "console=tty1 console=ttyS0 console=ttyS1,115200n8") {
+		t.Errorf("kernel line %q: ttyS1 must come last, after the guest's own consoles", e)
+	}
+	if got := bmFile(root, snippet); got != original {
+		t.Errorf("the guest's own snippet was changed:\n%s", got)
+	}
+	if got := readOr(log); !strings.Contains(got, "update-grub") {
+		t.Errorf("update-grub not run: %q", got)
+	}
+	if _, err := os.Readlink(filepath.Join(root, "etc/systemd/system/getty.target.wants/serial-getty@ttyS1.service")); err != nil {
+		t.Error("serial-getty@ttyS1 not enabled")
+	}
+}
+
+func TestBareMetalConsoleStillSkipsWhenALaterSnippetFixesTheKernelLine(t *testing.T) {
+	t.Parallel()
+	root := ubuntuGuest(t, "quiet")
+	writeFile(t, root, "etc/default/grub.d/zzz-final.cfg", "GRUB_CMDLINE_LINUX=\"fixed\"\n")
+	tools, log, state := fakeBootTools(t, "update-grub")
+	res := runBMFix(t, root, tools, log, state, true)
+	if !strings.HasPrefix(res, "VVR_SERIAL_CONSOLE=skipped:") {
+		t.Errorf("result %q", res)
+	}
+	if fileExists(root, "etc/default/grub.d/zz-v2v-console.cfg") || strings.Contains(readOr(filepath.Join(root, "etc/default/grub")), "ttyS1") {
+		t.Error("nothing may be left behind when the kernel line cannot be set")
 	}
 }

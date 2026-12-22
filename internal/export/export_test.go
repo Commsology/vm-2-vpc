@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/export"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/export"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -527,8 +527,8 @@ func TestSummaryOfABareMetalMoveHasItsFacts(t *testing.T) {
 		"Target:     bare metal server, profile mx3d-metal-16x128, image ibm-ubuntu-24-04-6-minimal-amd64-1, licence ibm",
 		"Server:     bm-1, ordered 2026-11-20T10:00:00Z, running 2026-11-20T10:15:00Z, deleted 2026-11-20T13:00:00Z",
 		"Cost:       USD 2.50 an hour, 3.00 server-hours, estimated USD 7.50",
-		"disk0 on drive 0 (/dev/nvme0n1, 480 GB)",
-		"disk1 on drive 1 (/dev/nvme1n1, 3200 GB)",
+		"disk0 on drive 0 (480 GB; named /dev/nvme0n1 in the RAM environment the copy ran in)",
+		"disk1 on drive 1 (3200 GB; named /dev/nvme1n1 in the RAM environment the copy ran in)",
 		"Driver step: same-kernel, kernel before 6.8.0-1, boots 6.8.0-1; added linux-modules-extra-6.8.0-1 6.8.0-1.1",
 		"Run from RAM: needed its retry",
 		"Restarted during copy: no",
@@ -609,5 +609,39 @@ func TestManifestMarksAReusedServer(t *testing.T) {
 	m := manifest(t, files)
 	if len(m.MoveList) != 2 || m.MoveList[0].BareMetal.Reused || !m.MoveList[1].BareMetal.Reused || m.MoveList[1].BareMetal.ServerHours != 0 {
 		t.Fatalf("manifest %s", files["manifest.json"])
+	}
+}
+
+func TestSummaryOfAnImageMoveShowsNoQuery(t *testing.T) {
+	rec := store.Record{ID: "m1", Plan: plan.Plan{Kind: plan.SourceImage, Image: &plan.OVA{URL: "https://s3.example/b/noble.qcow2?X-Amz-Signature=SECRET123", Format: "qcow2"}}}
+	got := export.Summary(rec)
+	if strings.Contains(got, "SECRET123") || !strings.Contains(got, "Disk image https://s3.example/b/noble.qcow2") {
+		t.Fatalf("%s", got)
+	}
+}
+
+func TestExportOfAnImageMoveHoldsTheLinkWithoutQueryUserinfoOrFragmentInEveryFile(t *testing.T) {
+	const link = "https://admin:PASSWORD99@s3.example/b/noble.qcow2?sig=SECRET123&X-Amz-Expires=3600#FRAG456"
+	r := rec("a", t0)
+	r.Plan.Kind = plan.SourceImage
+	r.Plan.Image = &plan.OVA{URL: link}
+	r.Warnings = []string{"fetching " + link + " failed"}
+	st := newStore(t, r)
+	if err := st.AppendLog("a", "get "+link); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveLog("a", "convert.log", []byte("from "+link+" ok")); err != nil {
+		t.Fatal(err)
+	}
+	_, files, _ := read(t, write(t, st, nil, ident))
+	for n, d := range files {
+		for _, bad := range []string{"SECRET123", "PASSWORD99", "FRAG456", "X-Amz-Expires", "admin:"} {
+			if strings.Contains(string(d), bad) {
+				t.Errorf("%s holds %q:\n%s", n, bad, d)
+			}
+		}
+	}
+	if !strings.Contains(string(files["a/record.json"]), "https://s3.example/b/noble.qcow2") {
+		t.Errorf("record.json lost the link without its query:\n%s", files["a/record.json"])
 	}
 }

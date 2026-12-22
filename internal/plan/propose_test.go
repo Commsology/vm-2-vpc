@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 func TestCheckRefusesNonSDPBootVolumeOver250GB(t *testing.T) {

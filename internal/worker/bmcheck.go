@@ -12,9 +12,10 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/pkgmirror"
+	"github.com/neil1taylor/vm-2-vpc/internal/pkgmirror"
 )
 
 // BareMetalFacts is what bm-check.sh reads from the copied disks of a guest bound for a bare metal server (spec 3.4,
@@ -25,6 +26,20 @@ type BareMetalFacts struct {
 	// holds the guest's own shim or GRUB instead (the tool can place the fallback copy, spec 3.7), and none otherwise,
 	// which includes a disk with only a BIOS boot partition or an MBR boot sector.
 	EFI string
+	// ESPTypeWrong is set when the boot disk's EFI system partition was found by being the vfat partition the guest mounts
+	// at /boot/efi, because no partition of the EFI type held a loader: its partition type is not the EFI one (#513).
+	ESPTypeWrong bool
+	// BIOSBoot is set when the boot disk has a partition of the BIOS boot type that is not the vfat partition the guest
+	// mounts at /boot/efi (a swapped type, #513), or when its table is not GPT. A disk with a loader on its EFI system
+	// partition and no BIOS boot is started by UEFI only (#924).
+	BIOSBoot bool
+	// Table is the partition table type of the boot disk, msdos or gpt, and empty when it is neither. FirstStart is where
+	// its first partition starts, in bytes, and PartUUID says whether the file system table or GRUB's files name a
+	// partition by PARTUUID, which changes when an MBR table becomes GPT. They are what the conversion of a BIOS disk
+	// to UEFI boot (D358) needs; the script reads them whatever the plan says.
+	Table      string
+	FirstStart int64
+	PartUUID   bool
 	// Kernel is the version of the kernel GRUB boots by default: the one grubenv's next_entry, the saved entry (when
 	// GRUB_DEFAULT is saved) or GRUB_DEFAULT names, by its version or by a numeric path looked up in grub.cfg; otherwise
 	// the highest version that has both a /lib/modules folder and a /boot/vmlinuz, which GRUB lists first on Ubuntu and
@@ -57,6 +72,9 @@ type BareMetalFacts struct {
 type PackageSources struct {
 	System  string
 	Mirrors []string
+	// AlwaysAsk has the worker ask about the packages even when the default kernel has ionic, which is when nothing
+	// else needs them: the conversion of a BIOS guest to UEFI boot (D358) installs its own.
+	AlwaysAsk bool
 }
 
 var (
@@ -64,6 +82,25 @@ var (
 	// @word that the name of the package's source must contain.
 	packageNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9+.{}-]*(@[a-z0-9-]+)?$`)
 )
+
+// EFIOnlyBoot says whether the boot disk dev (a worker device name) is started by UEFI only: a GPT disk whose EFI system
+// partition holds a loader and which has no BIOS boot partition. The EFI system partition is found as BareMetalCheck finds
+// it, so a disk with swapped partition types is read the same as one with the right types. It reads only the partitions
+// and the file system table, and the guest's own root is chosen by guestfish (a guest with several roots is not found).
+func (s *Session) EFIOnlyBoot(ctx context.Context, dev string) (bool, error) {
+	if !deviceRE.MatchString(dev) {
+		return false, fmt.Errorf("unsafe device name %q", dev)
+	}
+	out, err := s.run(ctx, "bm-check.sh", map[string]string{"DEVS": devPaths([]string{dev}), "LAYOUT_ONLY": "1"})
+	if err != nil {
+		return false, fmt.Errorf("could not read the boot layout of the new boot volume: %w", err)
+	}
+	f, err := ParseBareMetalFacts(out)
+	if err != nil {
+		return false, err
+	}
+	return f.Table == "gpt" && f.EFI != "none" && !f.BIOSBoot, nil
+}
 
 // BareMetalCheck reads the copied disks devs (worker device names, the boot disk first) with libguestfs opened
 // read-only. When the default kernel has no ionic, it also asks whether the guest's own package sources offer each of
@@ -90,12 +127,16 @@ func (s *Session) BareMetalCheck(ctx context.Context, devs []string, root string
 	if err != nil {
 		return BareMetalFacts{}, err
 	}
-	out, err := s.run(ctx, "bm-check.sh", map[string]string{"DEVS": devPaths(devs), "ROOT": root, "PKGS": strings.Join(pkgs, " "), "FIX_SCRIPT": string(fix)})
+	env := map[string]string{"DEVS": devPaths(devs), "ROOT": root, "PKGS": strings.Join(pkgs, " "), "FIX_SCRIPT": string(fix)}
+	if src.AlwaysAsk {
+		env["ALWAYS_ASK"] = "1"
+	}
+	out, err := s.run(ctx, "bm-check.sh", env)
 	if err != nil {
 		return BareMetalFacts{}, fmt.Errorf("could not check the guest for a bare metal server: %w", err)
 	}
 	f, err := ParseBareMetalFacts(out)
-	if err != nil || len(pkgs) == 0 || f.HasIonic {
+	if err != nil || len(pkgs) == 0 || f.HasIonic && !src.AlwaysAsk {
 		return f, err
 	}
 	if err := s.askPackages(ctx, &f, pkgs, src); err != nil {
@@ -123,7 +164,7 @@ func (s *Session) askPackages(ctx context.Context, f *BareMetalFacts, pkgs []str
 	if err != nil {
 		return err
 	}
-	out, err := s.R.RunInput(ctx, envHeader(map[string]string{"PKGS": strings.Join(names, " ")})+body, strings.NewReader(b64))
+	out, err := s.R.RunInput(ctx, envHeader(map[string]string{"PKGS": strings.Join(names, " "), "PINNED_HOSTS": pkgmirror.PinEnv(res.Pins)})+body, strings.NewReader(b64))
 	if err != nil {
 		return err
 	}
@@ -280,6 +321,29 @@ func ParseBareMetalFacts(out string) (BareMetalFacts, error) {
 			default:
 				return f, fmt.Errorf("the check reported an unknown boot partition state %q", w[1])
 			}
+		case w[0] == "efi-type" && len(w) == 2 && w[1] == "wrong":
+			f.ESPTypeWrong = true
+		case w[0] == "bios-boot" && len(w) == 2 && (w[1] == "yes" || w[1] == "no"):
+			f.BIOSBoot = w[1] == "yes"
+		case w[0] == "table" && len(w) == 2:
+			switch w[1] {
+			case "msdos", "gpt":
+				f.Table = w[1]
+			case "none":
+			default:
+				return f, fmt.Errorf("the check reported an unknown partition table type %q", w[1])
+			}
+		case w[0] == "first-start" && len(w) == 2:
+			n, err := strconv.ParseInt(w[1], 10, 64)
+			if err != nil || n < 0 {
+				return f, fmt.Errorf("the check reported an unreadable first partition start %q", w[1])
+			}
+			f.FirstStart = n
+		case w[0] == "partuuid" && len(w) == 2:
+			if w[1] != "yes" && w[1] != "no" {
+				return f, fmt.Errorf("the check reported an unknown PARTUUID answer %q", w[1])
+			}
+			f.PartUUID = w[1] == "yes"
 		case w[0] == "net-tool" && len(w) >= 2:
 			if why, ok := strings.CutPrefix(strings.TrimSpace(strings.TrimPrefix(l, "net-tool")), "unsupported:"); ok {
 				f.NetToolWhy = why

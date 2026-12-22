@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestinstall"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestinstall"
 )
 
 func TestAnExistingFolderWithALedgerIsRefusedUnlessItsOwnerAndAccessAreTheExpectedOnes(t *testing.T) {

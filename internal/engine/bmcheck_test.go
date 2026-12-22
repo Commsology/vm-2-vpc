@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 type fakeBMChecker struct {
@@ -229,5 +229,86 @@ func TestAfterFirstCopyTellsHowToFixAMirrorFileSourceThatCannotBeUsed(t *testing
 	wantCodes(t, err, "bm-driver-packages-unavailable")
 	if !strings.Contains(err.Error(), "deb line") {
 		t.Errorf("message does not say a deb line is needed: %v", err)
+	}
+}
+
+func convertPlan(system, version string) plan.Plan {
+	p := bmGuestPlan(system, version, plan.NICSameKernel)
+	p.Guest.Firmware = "bios"
+	p.Target.BareMetal.BiosToUEFI = plan.BiosConvert
+	return p
+}
+
+func biosFacts() worker.BareMetalFacts {
+	f := goodFacts()
+	f.EFI = "none"
+	f.Table = "msdos"
+	f.FirstStart = 1 << 20
+	f.PackageAvailable = map[string]bool{"grub-efi-amd64": true, "grub-efi-amd64-signed": true, "shim-signed": true}
+	return f
+}
+
+func convertCodes(t *testing.T, p plan.Plan, f worker.BareMetalFacts) []string {
+	t.Helper()
+	_, err := checkBareMetalGuest(context.Background(), &fakeBMChecker{facts: f}, p, []string{"sdb"}, "", false, nil)
+	return codesIn(err)
+}
+
+// With biosToUefi convert, a BIOS-only disk is let through when the tool can convert it (D355, D358).
+func TestAfterFirstCopyLetsAConvertibleBiosDiskThrough(t *testing.T) {
+	for _, table := range []string{"msdos", "gpt"} {
+		f := biosFacts()
+		f.Table = table
+		if got := convertCodes(t, convertPlan("ubuntu", "24.04"), f); len(got) != 0 {
+			t.Errorf("%s: refused: %v", table, got)
+		}
+	}
+	// refuse keeps its code
+	p := convertPlan("ubuntu", "24.04")
+	p.Target.BareMetal.BiosToUEFI = plan.BiosRefuse
+	if got := convertCodes(t, p, biosFacts()); strings.Join(got, ",") != "bm-no-efi-partition" {
+		t.Errorf("refuse: %v", got)
+	}
+}
+
+func TestAfterFirstCopyAsksForTheUEFIPackagesWhenConverting(t *testing.T) {
+	c := &fakeBMChecker{facts: biosFacts()}
+	if _, err := checkBareMetalGuest(context.Background(), c, convertPlan("ubuntu", "24.04"), []string{"sdb"}, "", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(c.pkgs, ","), "shim-signed") || !c.src.AlwaysAsk {
+		t.Errorf("packages %v, sources %+v", c.pkgs, c.src)
+	}
+	c = &fakeBMChecker{facts: goodFacts()}
+	if _, err := checkBareMetalGuest(context.Background(), c, bmGuestPlan("ubuntu", "24.04", ""), []string{"sdb"}, "", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(c.pkgs, ","), "shim-signed") || c.src.AlwaysAsk {
+		t.Errorf("an EFI guest was asked about the UEFI packages: %v %+v", c.pkgs, c.src)
+	}
+}
+
+func TestAfterFirstCopyRefusesADiskTheConversionCannotChange(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*worker.BareMetalFacts)
+		code   string
+	}{
+		"unknown table":          {func(f *worker.BareMetalFacts) { f.Table = "" }, "bm-uefi-table-unknown"},
+		"first partition at 0":   {func(f *worker.BareMetalFacts) { f.FirstStart = 512 }, "bm-uefi-no-gap"},
+		"partuuid on an mbr":     {func(f *worker.BareMetalFacts) { f.PartUUID = true }, "bm-uefi-partuuid"},
+		"packages not offered":   {func(f *worker.BareMetalFacts) { f.PackageAvailable["shim-signed"] = false }, "bm-uefi-packages-unavailable"},
+		"no package source kept": {func(f *worker.BareMetalFacts) { f.PackageAvailable = map[string]bool{} }, "bm-uefi-packages-unavailable"},
+	} {
+		f := biosFacts()
+		tc.change(&f)
+		if got := convertCodes(t, convertPlan("ubuntu", "24.04"), f); strings.Join(got, ",") != tc.code {
+			t.Errorf("%s: %v, want %s", name, got, tc.code)
+		}
+	}
+	// a GPT disk keeps its partition identifiers, and its first partition's place is not checked
+	f := biosFacts()
+	f.Table, f.PartUUID, f.FirstStart = "gpt", true, 512
+	if got := convertCodes(t, convertPlan("ubuntu", "24.04"), f); len(got) != 0 {
+		t.Errorf("gpt: %v", got)
 	}
 }

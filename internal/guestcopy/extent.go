@@ -1,4 +1,4 @@
-// Package guestcopy is the agent's first copy of a Linux disk (spec docs/specs/2026-12-04-warm-agent.md, section 8.3).
+// Package guestcopy is the agent's first copy of a Linux disk (the warm-agent spec, section 8.3).
 // It reads only the blocks a filesystem uses, sends every skipped range as a zero range, and sends the result to the
 // worker as guestlink frames in 64 KiB-aligned ranges that the worker confirms after it has flushed them.
 package guestcopy
@@ -8,7 +8,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
 )
 
 // Extent is a byte range of a disk.
@@ -56,6 +56,23 @@ type FSMapper interface {
 	Used(p Partition) ([]Extent, error)
 }
 
+// PartitionMapper is an FSMapper that says which partitions it can list. One that does not say lists mounted ext4 and XFS
+// filesystems, which is what the Linux agent needs; the Windows agent's lists NTFS volumes.
+type PartitionMapper interface {
+	Handles(p Partition) bool
+}
+
+// mappable says whether UsedExtents should ask m for the used extents of p, or read the partition whole.
+func mappable(m FSMapper, p Partition) bool {
+	if p.Mount == "" {
+		return false
+	}
+	if h, ok := m.(PartitionMapper); ok {
+		return h.Handles(p)
+	}
+	return p.FSType == "ext4" || p.FSType == "xfs"
+}
+
 // UsedExtents returns the aligned extents of a disk of size bytes that the first copy must read: every byte outside a
 // mounted ext4 or XFS filesystem (partition table, boot areas, swap, other filesystems, unmounted ones), and inside those
 // filesystems only the blocks in use. A filesystem whose extents the kernel cannot list is read whole.
@@ -66,7 +83,7 @@ func UsedExtents(size uint64, parts []Partition, m FSMapper) ([]Extent, error) {
 	}
 	var maps []mapped
 	for _, p := range parts {
-		if p.Mount == "" || (p.FSType != "ext4" && p.FSType != "xfs") {
+		if !mappable(m, p) {
 			continue
 		}
 		used, err := m.Used(p)
@@ -97,4 +114,23 @@ func UsedExtents(size uint64, parts []Partition, m FSMapper) ([]Extent, error) {
 		out = append(out, Extent{cursor, size - cursor})
 	}
 	return Align(out, size), nil
+}
+
+// Intersect returns the bytes that both lists hold, sorted and merged. Both lists must be sorted and merged, as Align and
+// UsedExtents return them. The answer is an empty list, not nil, when they share nothing: nil means every block elsewhere.
+func Intersect(a, b []Extent) []Extent {
+	out := []Extent{}
+	for i, j := 0, 0; i < len(a) && j < len(b); {
+		start := max(a[i].Offset, b[j].Offset)
+		end := min(a[i].Offset+a[i].Length, b[j].Offset+b[j].Length)
+		if start < end {
+			out = append(out, Extent{start, end - start})
+		}
+		if a[i].Offset+a[i].Length < b[j].Offset+b[j].Length {
+			i++
+		} else {
+			j++
+		}
+	}
+	return out
 }

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // The calls that stop a VM, start it again and export its disks (plan 2026-11-27-openshift-virt-source, Task 2). A VM can

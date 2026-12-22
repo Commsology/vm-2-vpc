@@ -1,4 +1,5 @@
 warning: the new server's card gets a MAC address VPC chooses (the source's: not recorded in this plan); Linux network settings that name the old address are rewritten, but software licensed to a MAC address must be licensed again (plan-mac-changes)
+warning: the confirm step reaches the new server for App 01 from the control server on SSH (tcp 22) and waits until it answers, so the VPC's default security group of the new server must allow tcp 22 from the control server; if it does not, the step waits for the whole boot time and then fails. The tool does not check the rules (plan-confirm-reach)
 version: 1
 vm:
     vcenter: https://vc.example/sdk

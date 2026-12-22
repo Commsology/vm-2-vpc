@@ -1,7 +1,7 @@
 # Copied from veeam-vpc-restore@14e0e58 internal/api/openapi.yaml; changed: v2vd's calls for plans, moves and the help table in place of the restore helper's; the browser sign-in, session cookie and CSRF header as the helper has them, with the cookie v2v_session; the help table needs no login.
 openapi: 3.1.0
 info:
-  title: v2vd, the vSphere to VPC move server
+  title: v2vd, the VM to VPC move server
   version: "1"
   description: |
     Plans and runs moves of running vSphere virtual machines onto IBM Cloud VPC virtual servers.
@@ -855,6 +855,28 @@ paths:
         "404": { $ref: "#/components/responses/Failed" }
         "409": { $ref: "#/components/responses/Failed" }
         "502": { $ref: "#/components/responses/Failed" }
+  /classic/virtual-servers/list:
+    get:
+      summary: List the account's Classic virtual servers.
+      description: |
+        v2vd asks the Classic API of the account of the source (CLASSIC_API_KEY) for its virtual servers in one call and answers one
+        line each, sorted by name, so the page can offer them to choose from. A line holds the id, the full name, the data
+        centre, the operating system, cores, memory, the number and total size of the disks, the power state and the primary
+        addresses. Its disks leave out the configuration disk and any CD device. The answer also names the account the source reads (account: its id and company name, or a note when they cannot be read). The answer holds no key and no password. At most 500 servers are
+        answered: for a larger account more is true and limit is 500, and a server that is not in the list is still found by its id
+        or name with GET /classic/virtual-servers. With no Classic settings the answer is 409 and the code source-not-configured; when the Classic
+        API fails it is 502, with its code or classic-request-failed.
+      parameters:
+        - { name: source, in: query, required: false, schema: { type: string }, description: "The Classic account to ask, as GET /sources names it; the default source of the kind when empty." }
+      responses:
+        "200":
+          description: The servers, up to the limit.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClassicServerList" }
+        "401": { $ref: "#/components/responses/Refused" }
+        "409": { $ref: "#/components/responses/Failed" }
+        "502": { $ref: "#/components/responses/Failed" }
   /classic/bare-metal-servers:
     get:
       summary: Find one Classic bare metal server by its id or host name.
@@ -872,6 +894,28 @@ paths:
         "400": { $ref: "#/components/responses/Failed" }
         "401": { $ref: "#/components/responses/Refused" }
         "404": { $ref: "#/components/responses/Failed" }
+        "409": { $ref: "#/components/responses/Failed" }
+        "502": { $ref: "#/components/responses/Failed" }
+  /classic/bare-metal-servers/list:
+    get:
+      summary: List the account's Classic bare metal servers.
+      description: |
+        v2vd asks the Classic API of the account of the source (CLASSIC_API_KEY) for its bare metal servers in one call and answers one
+        line each, sorted by name, so the page can offer them to choose from. A line holds the id, the full name, the data
+        centre, the operating system, cores, memory, the number and total size of the disks, the power state and the primary
+        addresses. A bare metal line has no power state (powerState is empty), because Classic gives it one server at a time, and its disks are the physical drives. The answer holds no key and no password. At most 500 servers are
+        answered: for a larger account more is true and limit is 500, and a server that is not in the list is still found by its id
+        or name with GET /classic/bare-metal-servers. With no Classic settings the answer is 409 and the code source-not-configured; when the Classic
+        API fails it is 502, with its code or classic-request-failed.
+      parameters:
+        - { name: source, in: query, required: false, schema: { type: string }, description: "The Classic account to ask, as GET /sources names it; the default source of the kind when empty." }
+      responses:
+        "200":
+          description: The servers, up to the limit.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClassicServerList" }
+        "401": { $ref: "#/components/responses/Refused" }
         "409": { $ref: "#/components/responses/Failed" }
         "502": { $ref: "#/components/responses/Failed" }
   /vpc/zones:
@@ -996,6 +1040,7 @@ paths:
         A failed call is 502 vpc-request-failed.
       parameters:
         - { name: region, in: query, required: true, schema: { type: string, example: eu-de }, description: The IBM Cloud region. A missing or malformed region is 400 region-invalid. }
+        - { name: guest, in: query, required: false, schema: { type: string, enum: [linux, windows] }, description: "Lists only the stock images a move of that guest family could use, one for each operating system and version, sorted by name; the page uses it to offer the images that fit a Veeam backup. Any other value lists every image." }
       responses:
         "200":
           description: The list.
@@ -1297,6 +1342,35 @@ components:
         rescueAllowed: { type: boolean, description: The source's CLASSIC_ALLOW_RESCUE. }
         objectStorage: { type: boolean, description: The source names an Object Storage instance and a key for it, which the image way needs. }
         rootPasswordRecorded: { type: boolean }
+    ClassicServerList:
+      type: object
+      required: [servers, limit, more, account]
+      properties:
+        account:
+          type: object
+          description: "The account the source reads, read once per source and kept. A read that fails gives a note and never fails the list."
+          properties:
+            id: { type: integer, description: The IBM Cloud account number the key belongs to. }
+            name: { type: string, description: The company name Classic records for the account. }
+            note: { type: string, description: Why the account could not be read; then id and name are absent. }
+        servers:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, description: The Classic id. }
+              hostname: { type: string, description: The full name, with the domain. }
+              datacenter: { type: string }
+              os: { type: string }
+              cores: { type: integer }
+              memoryMB: { type: integer }
+              disks: { type: integer }
+              diskBytes: { type: integer, format: int64 }
+              powerState: { type: string, enum: ["on", "off", other, ""], description: Empty for a bare metal server. }
+              privateIP: { type: string }
+              publicIP: { type: string }
+        limit: { type: integer, description: The most servers one answer holds. }
+        more: { type: boolean, description: The account has more servers than limit; the list is cut. }
     Settings:
       type: object
       properties:
@@ -1327,6 +1401,13 @@ components:
         reachable: { type: boolean, description: Whether the last check could connect; absent when v2vd runs no check. }
         checkedAt: { type: string, format: date-time, description: When the last check ran. }
         problem: { type: string, description: Why the last check failed. }
+        account:
+          type: object
+          description: "Only for a Classic source: the IBM Cloud account its key reads, read once and kept. A read that fails gives a note."
+          properties:
+            id: { type: integer, description: The IBM Cloud account number the key belongs to. }
+            name: { type: string, description: The company name Classic records for the account. }
+            note: { type: string, description: Why the account could not be read; then id and name are absent. }
     Session:
       type: object
       required: [user]
@@ -1381,10 +1462,12 @@ components:
         warm: { type: boolean, description: Propose a warm move, which copies while the machine runs. }
         tags: { type: array, items: { type: string } }
         securityGroups: { type: array, items: { type: string }, description: Names or ids of security groups of the subnet's VPC; the plan gives them to the new server, and to the worker unless workerSecurityGroups is set. }
+        workerSubnet: { type: string, description: "The name or id of the subnet the worker goes in; it must be in the zone of the target subnet, and it beats V2V_WORKER_SUBNET of v2vd. Empty uses that setting, and without one the target subnet." }
         workerSecurityGroups: { type: array, items: { type: string }, description: The worker's own security groups of the subnet's VPC, instead of securityGroups. }
         acceptDoubleCharge: { type: boolean, description: Allows licence keep on IBM's stock image of the guest's operating system, which charges for the licence twice (guest.acceptDoubleCharge). }
+        shrinkBootToGB: { type: integer, description: "With source classic-vsi or classic-bm onto a virtual server, cold, Linux: the size in GB of the boot volume, smaller than the boot disk; the move makes the disk's last ext4 file system smaller on a copy to fit it and refuses the move when it cannot (target.shrinkBootToGB). 0 keeps the disk's size." }
         acceptNetworkStorageLeft: { type: boolean, description: "With source classic-vsi or classic-bm: the Classic Block and File Storage the server is attached to stays in Classic and is not moved (classic.acceptNetworkStorageLeft). A server with attached storage is refused without it." }
-        source: { type: string, enum: [vsphere, veeam, ova, hyperv, ocpv, classic-vsi, classic-bm], description: Where the machine comes from; vsphere when empty. }
+        source: { type: string, enum: [vsphere, veeam, ova, image, libvirt, proxmox, virtualbox, xen, xenserver, physical, hyperv, ocpv, classic-vsi, classic-bm], description: Where the machine comes from; vsphere when empty. }
         targetKind: { type: string, enum: [vsi, bare-metal], description: "The kind of server the machine moves onto; vsi when empty. bare-metal takes a vsphere source only and needs profile." }
         nicDriver: { type: string, enum: [same-kernel, newer-kernel, refuse], description: "With targetKind bare-metal: what the tool may do when the guest's kernel lacks the network card driver; same-kernel when empty." }
         keepFailedHours: { type: integer, minimum: 0, maximum: 24, description: "With targetKind bare-metal: hours a server that failed its confirm step is kept stopped before the tool deletes it; 2 when absent, 0 deletes it at once." }
@@ -1402,7 +1485,11 @@ components:
               drive: { type: integer, description: 0 for the boot drive, 1 or more for a secondary drive. }
         sourceName: { type: string, description: "The source of that kind the machine is read from, as GET /sources names it; the default of the kind when empty. The plan names it only when it is not the default. An ova plan ignores it." }
         ova: { type: string, description: With source ova, the https address of the OVA file, with its query string. }
-        sha256: { type: string, description: With source ova, the SHA-256 of the file. }
+        sha256: { type: string, description: With source ova or image, the SHA-256 of the file. }
+        image: { type: string, description: With source image, the https address of the disk image file, with its query string. }
+        imageFormat: { type: string, enum: [qcow2, vmdk, vhd, vhdx, raw], description: With source image, the format of the file; read from the file's header when empty, except raw, which must be said. }
+        kvmHost: { type: string, description: "With source libvirt, proxmox, virtualbox, xen or xenserver: user@host of the host the guest named by vm is read from over SSH; with source physical, the machine booted from the boot image (no vm). It must be written exactly as an entry of the server's KVM_HOSTS setting; any other host is refused." }
+        kvmConfig: { type: string, description: "With source libvirt, proxmox, virtualbox, xen, xenserver or physical, instead of kvmHost: the text the host prints for the guest (v2v-p2v describe for physical, virsh dumpxml --inactive, qm config, VBoxManage showvminfo --machinereadable, the xl configuration file, or xe vm-param-list followed by xe vm-disk-list)." }
         namespace: { type: string, description: With source ocpv, the namespace of the VM. }
         stopSource: { type: boolean, description: With source hyperv or ocpv, lets v2vd stop the VM if it is running. Without it a running VM is refused. }
         allowTurnOff: { type: boolean, description: With source hyperv, lets v2vd turn the VM off when the guest does not shut down in time. Needs stopSource. }
@@ -1411,6 +1498,7 @@ components:
         malwareReason: { type: string, description: With source veeam, why a restore point VBR marks Suspicious or Infected may be moved. }
         licence: { type: string, enum: [ibm, keep], description: With source veeam, whose licence the guest uses; ibm when empty. }
         bitlockerAfterMove: { type: string, enum: [keep, suspend], description: "For a Windows guest with a BitLocker key in diskKeys. keep (the default): the move types the recovery key at the VNC console for the first start only, and it is typed at every later start. suspend: Windows suspends BitLocker protection after the first start, so later starts need nobody; the disk stays encrypted and its key is stored unprotected on it (guest.bitlockerAfterMove)." }
+        guestFamily: { type: string, enum: [linux, windows], description: With source veeam, what the backup holds, for a backup VBR reports as Unknown. Used only when VBR does not report linux or windows; refused when VBR reports the other one. The plan warns that nothing checked it against the backup. }
         firmware: { type: string, enum: [bios, efi], description: With source veeam, what the backup boots with. VBR does not report it; an efi backup on a second-generation profile is refused when this is given. Empty means not known. }
     BackedUpMachine:
       type: object
@@ -1451,7 +1539,7 @@ components:
         disks: { type: array, items: { type: object } }
         worker: { type: object }
         warm: { type: object }
-        source: { type: string, enum: [vsphere, veeam, ova, hyperv, ocpv, classic-vsi, classic-bm] }
+        source: { type: string, enum: [vsphere, veeam, ova, image, hyperv, ocpv, classic-vsi, classic-bm] }
         sourceName: { type: string, description: "The source the plan reads from, present only when it is not the default of its kind, so a plan for the default reads as it did before sources were named. For a vSphere plan it must be the source at vm.vcenter (source-address-mismatch otherwise). An ova plan ignores it." }
     SavedPlan:
       type: object

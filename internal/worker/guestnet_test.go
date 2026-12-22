@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestnet"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestnet"
 )
 
 func tarGz(t *testing.T, files []guestnet.File) string {
@@ -217,6 +217,15 @@ func runFixGuestScript(t *testing.T, script string) []string {
 	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 }
 
+func hasSuffixArg(args []string, suffix string) bool {
+	for _, a := range args {
+		if strings.HasSuffix(a, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 func indexOf(args []string, want string) int {
 	for i, a := range args {
 		if a == want {
@@ -240,6 +249,9 @@ func TestFixGuestWithoutNetIsAsBefore(t *testing.T) {
 	}
 }
 
+// A guest whose settings name no MAC address is left as before when cloud-init sets up its network. When cloud-init
+// does not, nothing binds the new card and the move adds the driver-matched definition (issue 724), so the command
+// also uploads it; the guest-fix part of the command is unchanged.
 func TestGuestsNamingNoMACGetTheOldCommand(t *testing.T) {
 	t.Parallel()
 	files := []guestnet.File{
@@ -255,6 +267,7 @@ func TestGuestsNamingNoMACGetTheOldCommand(t *testing.T) {
 	}
 	want := []string{"-a", "/dev/vdb", "--upload", "/tmp/vvr-guest-fix.sh:/tmp/vvr-guest-fix.sh",
 		"--run-command", "RESET_REGISTRATION='' sh /tmp/vvr-guest-fix.sh", "--delete", "/tmp/vvr-guest-fix.sh"}
+	driverAdded := map[string]bool{"no cloud-init": true, "cloud-init masked": true}
 	for name, g := range guests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -263,7 +276,16 @@ func TestGuestsNamingNoMACGetTheOldCommand(t *testing.T) {
 				if _, err := s.FixGuest(context.Background(), "vdb", GuestFix{Net: guestnet.Rewrite(g, in)}); err != nil {
 					t.Fatal(err)
 				}
-				if args := runFixGuestScript(t, r.last()); strings.Join(args, "\n") != strings.Join(want, "\n") {
+				args := runFixGuestScript(t, r.last())
+				if driverAdded[name] {
+					tail := append(append([]string(nil), want[2:]...), "--selinux-relabel")
+					if i := indexOf(args, "--run-command"); i < 2 || strings.Join(args[i-2:], "\n") != strings.Join(tail, "\n") {
+						t.Errorf("%s: the guest-fix part of %q changed", name, args)
+					}
+					if !hasSuffixArg(args, ":/etc/netplan/60-v2v-net.yaml") {
+						t.Errorf("%s: the driver-matched definition is not uploaded in %q", name, args)
+					}
+				} else if strings.Join(args, "\n") != strings.Join(want, "\n") {
 					t.Errorf("%s: args = %q\nwant   %q", name, args, want)
 				}
 			}
@@ -648,5 +670,55 @@ func TestNetEnvAcceptsAClassicRewrite(t *testing.T) {
 	}
 	if tarB64 == "" || remove != "/etc/NetworkManager/system-connections/System eth1.nmconnection" {
 		t.Fatalf("%q", remove)
+	}
+}
+
+func TestParseGuestNetReadsTools(t *testing.T) {
+	g, err := parseGuestNet("cloud-init true\ntool netplan\ntool networkmanager\nfiles\n\n")
+	if err != nil || len(g.Tools) != 2 || g.Tools[0] != guestnet.ToolNetplan || g.Tools[1] != guestnet.ToolNetworkManager {
+		t.Fatalf("%v %v", g.Tools, err)
+	}
+}
+
+func TestGuestNetSelectTakesIfupdownFiles(t *testing.T) {
+	t.Parallel()
+	etc := t.TempDir()
+	writeFile(t, etc, "network/interfaces", "auto lo\niface lo inet loopback\n")
+	writeFile(t, etc, "network/interfaces.d/lan", "allow-hotplug ens192\niface ens192 inet dhcp\n")
+	lines := strings.Split(strings.TrimSpace(runSelect(t, etc)), "\n")
+	got := untarB64(t, lines[len(lines)-1])
+	for _, want := range []string{"etc/network/interfaces", "etc/network/interfaces.d/lan"} {
+		if got[want] == nil {
+			t.Errorf("%s was not taken: %v", want, got)
+		}
+	}
+}
+
+func TestReadGuestNetReportsIfupdown(t *testing.T) {
+	t.Parallel()
+	body, err := scripts.ReadFile("scripts/guest-net-read.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `echo "tool ifupdown"`) || !strings.Contains(string(body), "/scratch/v2v-etc/network/interfaces") {
+		t.Error("the read script must report the ifupdown tool when /etc/network/interfaces or interfaces.d exists")
+	}
+	g, err := parseGuestNet("cloud-init false\ntool ifupdown\nfiles\n\n")
+	if err != nil || len(g.Tools) != 1 || g.Tools[0] != guestnet.ToolIfupdown {
+		t.Fatalf("%v %v", g.Tools, err)
+	}
+}
+
+// The files an ifupdown fallback writes pass the worker's path rules.
+func TestNetEnvAcceptsAnIfupdownFallback(t *testing.T) {
+	g := guestnet.Guest{Tools: []string{guestnet.ToolIfupdown}, Files: []guestnet.File{
+		{Path: "/etc/network/interfaces", Mode: 0o644, Data: []byte("auto lo\niface lo inet loopback\nallow-hotplug ens192\niface ens192 inet dhcp\n")},
+	}}
+	r := guestnet.Rewrite(g, guestnet.Input{})
+	if len(r.Write) == 0 {
+		t.Fatal("nothing written")
+	}
+	if tarB64, _, err := netEnv(r); err != nil || tarB64 == "" {
+		t.Fatalf("%v", err)
 	}
 }

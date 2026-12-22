@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestinstall"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestinstall"
 )
 
 // DefaultPinDir is where the tracker's objects are pinned in the BPF filesystem. They keep marking writes after the
@@ -72,7 +72,12 @@ type Config struct {
 type Tracker struct {
 	s      Session
 	layout Layout
+	fresh  bool
 }
+
+// Fresh says the tracker was loaded because none was pinned: the system was rebooted, which removes the pins, or this is the
+// first start. A restart of the agent alone finds the pinned tracker and is not fresh (#940).
+func (t *Tracker) Fresh() bool { return t.fresh }
 
 // Pass is one raise of the generation.
 type Pass struct {
@@ -128,7 +133,7 @@ func open(cfg Config) (*Tracker, error) {
 	if s, err = cfg.Kernel.Attach(cfg.PinDir, layout, cfg.Disks); err != nil {
 		return nil, err
 	}
-	t := &Tracker{s: s, layout: layout}
+	t := &Tracker{s: s, layout: layout, fresh: true}
 	m, err := s.Misses()
 	if err == nil {
 		err = s.SetMissBaseline(m)

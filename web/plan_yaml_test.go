@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
 )
 
 // The files are written by planYaml.test.ts from fixed plans, so the page's download is checked against them. They are

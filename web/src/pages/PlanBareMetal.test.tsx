@@ -243,6 +243,15 @@ describe('a bare metal plan', () => {
     expect(screen.queryByLabelText('Server profile')).toBeNull();
   });
 
+  test('the review names the drive each disk goes to, and says no volume', async () => {
+    await planned();
+    await next();
+    const summary = within(await screen.findByTestId('plan-summary'));
+    const line = summary.getByText(/^app01\.vmdk:/);
+    expect(line.textContent).toBe('app01.vmdk: 30.0 GiB to Boot drive (480 GB); app01_1.vmdk: 50.0 GiB to Drive 1 (7680 GB)');
+    expect(line.textContent).not.toMatch(/volume/);
+  });
+
   test('a changed drive goes back to v2vd in the plan, with the drive size, and the plan is checked again', async () => {
     const fake = await planned();
     fireEvent.change(screen.getByLabelText('Drive of app01_1.vmdk'), { target: { value: '2' } });

@@ -2,9 +2,10 @@ package api
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestpush"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestpush"
 )
 
 func withAgentFiles(t *testing.T, e *env) *guestpush.Store {
@@ -57,5 +58,30 @@ func TestAgentFileRouteSaysSoWhenTheMoveHasNoFile(t *testing.T) {
 			t.Fatalf("%s: %d", name, rec.Code)
 		}
 		wantErrorCode(t, decode[errorBody](t, rec), "agent-file-unavailable")
+	}
+}
+
+func TestAgentFileDownloadIsRecordedInTheMovesLogWithoutTheFile(t *testing.T) {
+	e := newEnv(t, 0)
+	saveMoves(t, e, "m1")
+	files := withAgentFiles(t, e)
+	_ = files.Put("m1", "linux", []byte("AGENT-WITH-KEY"))
+	if rec := get(e.h, "/moves/m1/agent"); rec.Code != 200 {
+		t.Fatalf("%d", rec.Code)
+	}
+	log, _ := e.st.ReadLog("m1")
+	if !strings.Contains(log, "the agent file was downloaded") || strings.Contains(log, "AGENT-WITH-KEY") {
+		t.Fatalf("log %q", log)
+	}
+}
+
+func TestAgentFileRefusalIsNotRecordedAsADownload(t *testing.T) {
+	e := newEnv(t, 0)
+	saveMoves(t, e, "m1")
+	withAgentFiles(t, e)
+	_ = get(e.h, "/moves/m1/agent")
+	_ = call(e.h, "GET", "/moves/m1/agent", "", "")
+	if log, _ := e.st.ReadLog("m1"); log != "" {
+		t.Fatalf("log %q", log)
 	}
 }

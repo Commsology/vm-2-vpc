@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/api"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/api"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 func untarFile(t *testing.T, path string) map[string]string {

@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/hook"
+	"github.com/neil1taylor/vm-2-vpc/internal/hook"
 )
 
 // listHooks answers the names of the hooks installed in v2vd's hooks folder, which a plan's hooks section may name.

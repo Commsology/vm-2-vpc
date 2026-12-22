@@ -6,9 +6,9 @@ import (
 	"net/netip"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // checkWorkerSSH refuses a plan whose worker would not accept SSH from this server, which is how v2vd drives the
@@ -26,10 +26,7 @@ func (d Deps) checkWorkerSSH(ctx context.Context, p plan.Plan) ([]help.Message, 
 		return nil, nil
 	}
 	var from, source string
-	workersAt := p.Target.Subnet
-	if sn := strings.TrimSpace(d.Getenv(WorkerSubnetSetting)); sn != "" {
-		workersAt = sn
-	}
+	workersAt := d.workerSubnetOf(p)
 	if addrs, err := cloud.SubnetAddresses(ctx, p.Target.VPC, workersAt); err == nil {
 		from = d.controlAddr(addrs.CIDR)
 	}
@@ -77,4 +74,54 @@ func outboundAddr(cidr string) string {
 		return a.IP.String()
 	}
 	return ""
+}
+
+// workerSubnetOf is the name of the subnet the plan's worker goes in: the plan's own worker subnet, else the install's
+// V2V_WORKER_SUBNET, else the target's subnet.
+func (d Deps) workerSubnetOf(p plan.Plan) string {
+	if sn := strings.TrimSpace(p.Worker.Subnet); sn != "" {
+		return sn
+	}
+	if sn := strings.TrimSpace(d.Getenv(WorkerSubnetSetting)); sn != "" {
+		return sn
+	}
+	return p.Target.Subnet
+}
+
+// checkWorkerZone refuses a plan whose worker subnet is in another zone than the target's. VPC refuses a worker in a
+// different zone from the server it is built for, and only at the order step, after the plan was accepted (#748). The
+// target's own subnet is never checked, and a worker subnet that cannot be found in the target's VPC, or has no zone,
+// is left to the order step.
+func (d Deps) checkWorkerZone(ctx context.Context, p plan.Plan) error {
+	named, source := strings.TrimSpace(p.Worker.Subnet), "the plan's worker.subnet"
+	if named == "" {
+		named, source = strings.TrimSpace(d.Getenv(WorkerSubnetSetting)), WorkerSubnetSetting
+	}
+	if named == "" || p.Target.Zone == "" {
+		return nil
+	}
+	cloud, err := d.vpcClient(p.Target.Region)
+	if err != nil {
+		return nil
+	}
+	all, err := cloud.RegionSubnets(ctx)
+	if err != nil {
+		return nil
+	}
+	var zone string
+	for _, byName := range []bool{true, false} {
+		for _, s := range all {
+			if (p.Target.VPC != "" && s.VPC != p.Target.VPC) || (byName && s.Name != named) || (!byName && s.ID != named) {
+				continue
+			}
+			zone = s.Zone
+		}
+		if zone != "" {
+			break
+		}
+	}
+	if zone == "" || zone == p.Target.Zone {
+		return nil
+	}
+	return help.Refusals{help.New("worker-subnet-zone-differs", named, zone, source, p.Target.Zone, p.Target.Zone, p.Target.Zone)}
 }

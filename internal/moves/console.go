@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // ReadConsole opens the serial console of a server in region and reads it for the given time, with the IBM Cloud

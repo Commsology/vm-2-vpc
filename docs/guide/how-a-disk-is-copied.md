@@ -105,7 +105,7 @@ The copy time is the used data divided by the speed, plus the time to write zero
 ### Limits
 
 - Only ext4 has a reader for Classic cold moves. XFS is read whole until an XFS reader exists.
-- The list of the 4.0 TB server's root file system was 68.5 GB for 4.3 GB of files. The cause is not confirmed. A 3.6 TB ext4 file system with the default of one inode for each 16 KiB has about 250 million inodes, whose tables take about 64 GiB. The block bitmaps count those tables as used even if the file system never wrote them. [Issue 681](https://github.com/neil1taylor/vsphere-2-vpc/issues/681) tracks confirming this and skipping the tables.
+- The list of the 4.0 TB server's root file system was 68.5 GB for 4.3 GB of files. The cause is not confirmed. A 3.6 TB ext4 file system with the default of one inode for each 16 KiB has about 250 million inodes, whose tables take about 64 GiB. The block bitmaps count those tables as used even if the file system never wrote them. Issue 681 tracks confirming this and skipping the tables.
 - The 64 GiB of zeros on a boot disk is written, not skipped. A small disk gains little from a used-block copy.
 
 ## Method 3: File-level copy
@@ -141,7 +141,8 @@ The stop is the final pass, the conversion, and the start of the new server. In 
 
 ### Limits
 
-- The agent move works only for Linux Classic servers and only to a VPC virtual server. A Windows agent is not built, and a plan for an agent move to a bare metal target is refused.
+- A Windows agent move works only for a Classic virtual server and only to a VPC virtual server; a plan for a Windows agent move to a bare metal target is refused. A Linux agent move can also go to a VPC bare metal server, with a boot disk that fits the server's drive, because a warm move cannot make a disk smaller. The tool builds that move, but no lab run has moved a server this way yet, so try it on a server you can move again.
+- Before the first copy, a Windows agent reads the size and free space of each volume. The plan refuses the move with `agent-vss-space` when a volume has less free space than a tenth of its size, or less than 1 GiB, because the shadow copies that the final pass reads from are kept on the volume itself. Delete files or extend the disk, then plan again. This is the tool's own rule, not a limit that Windows states.
 - The agent dials out from the Classic server to the worker on TCP port 9443, so the Classic server and the worker must reach each other, for example through a Transit Gateway.
 - The first copy of a Classic server's disk that the kernel's list cannot cover is read whole. The lab move in the warm tutorial read both partitions whole.
 - A vSphere warm move needs change tracking on the VM, and the VM must have no snapshots when v2v switches it on.

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestrecv"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestrecv"
 )
 
 // StartAgentReceiver starts the receiver of an agent move in the background on the worker (`v2v-reader receive`) and returns

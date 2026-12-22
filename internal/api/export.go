@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/export"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/version"
+	"github.com/neil1taylor/vm-2-vpc/internal/export"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/version"
 )
 
 // ExportCountHeader carries the number of moves in an export.

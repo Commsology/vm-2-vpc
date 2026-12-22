@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/api"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/api"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 const userToken = "tok-s3cr3t-user-token"
@@ -662,6 +662,25 @@ func TestStatusOfABareMetalMoveShowsTargetServerProfileDrivesDriverAndCost(t *te
 	}
 }
 
+// The RAM environment the copy runs in names the drives in its own order; the running guest names them again (#813).
+func TestStatusOfABareMetalMoveGivesTheDriveByPositionAndSizeAndLabelsTheDeviceNameAsTheCopyEnvironments(t *testing.T) {
+	rec := bmListRecord()
+	rec.Plan.Target.BareMetal.Disks = []plan.BareMetalDisk{{DiskKey: 2000, Drive: 0, DriveGB: 480}}
+	rec.Plan.Disks = []plan.Disk{{Key: 2000, Name: "disk0"}}
+	rec.BareMetal.Drives = []store.BareMetalDrive{{Path: "/dev/nvme4n1", SizeBytes: 480e9}}
+	var b strings.Builder
+	printStatus(&b, statusView{Record: rec})
+	out := b.String()
+	for _, want := range []string{"disk0 on drive 0 (480 GB; named /dev/nvme4n1 in the RAM environment the copy ran in)", "can name the same drive differently"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "drive 0 (/dev/nvme4n1)") {
+		t.Errorf("status still names the device as the drive:\n%s", out)
+	}
+}
+
 func TestPlanCommandPlansABareMetalTargetWithItsChoices(t *testing.T) {
 	h := newHarness(t)
 	var got moves.ProposeRequest
@@ -678,6 +697,25 @@ func TestPlanCommandPlansABareMetalTargetWithItsChoices(t *testing.T) {
 	}
 	if got.TargetKind != plan.TargetBareMetal || got.Profile != "mx3d-metal-16x128" || got.NICDriver != "newer-kernel" ||
 		got.KeepFailedHours == nil || *got.KeepFailedHours != 0 || len(got.BareMetalDrives) != 1 || got.BareMetalDrives[0] != (plan.BareMetalDisk{DiskKey: 2001, Drive: 2}) {
+		t.Fatalf("request %+v", got)
+	}
+}
+
+func TestPlanCommandPassesTheBiosToUEFIChoiceToAClassicBareMetalPlan(t *testing.T) {
+	h := newHarness(t)
+	var got moves.ProposeRequest
+	h.remote(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Error(err)
+		}
+		jsonAnswer(w, 201, store.SavedPlan{ID: "p1", Plan: plan.Plan{VM: plan.Source{Name: "web01"}}})
+	})
+	code, out := h.runRaw("plan", "--source", "classic-vsi", "--vm", "web01", "--subnet", "sn-1", "--target", "bare-metal", "--profile", "mx3d-metal-16x128",
+		"--bios-to-uefi", "convert", "-o", filepath.Join(h.dir, "plan.yaml"))
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if got.BiosToUEFI != plan.BiosConvert {
 		t.Fatalf("request %+v", got)
 	}
 }

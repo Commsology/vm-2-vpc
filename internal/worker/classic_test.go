@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 func moveKey(t *testing.T) (pemKey []byte, signer ssh.Signer) {
@@ -38,11 +38,38 @@ func TestClassicPreparePutsTheKeyThenTheHostKeyOnTheWorker(t *testing.T) {
 	if len(r.inputs) != 2 || r.inputs[0] != string(key) || r.inputs[1] != host+"\n" {
 		t.Fatalf("inputs %q", r.inputs)
 	}
-	if !strings.Contains(r.scripts[0], "tmpfs") || !strings.Contains(r.scripts[1], "DEST='"+BMDir+"/known_hosts'") {
+	if !strings.Contains(r.scripts[0], "tmpfs") || !strings.Contains(r.scripts[1], "DEST='"+ClassicDir+"/known_hosts'") {
 		t.Fatalf("scripts %q", r.scripts)
 	}
 	if strings.Contains(strings.Join(r.scripts, "\n"), string(key)) {
 		t.Fatal("the key is in a script text")
+	}
+}
+
+// A bare metal move runs the Classic reading and the bare metal server's drives on one worker. Both keep their key, the
+// server's host key, forwarded sockets and network block device records in a folder, so the Classic side has its own: sharing
+// BMDir would empty the bare metal server's host key, make Classic disk 0 reuse bare metal drive 0's device, and let the
+// Classic detach stop the bare metal forwards.
+func TestClassicKeepsItsStateApartFromTheBareMetalServers(t *testing.T) {
+	if ClassicDir == BMDir {
+		t.Fatal("Classic and bare metal share a state folder")
+	}
+	key, _ := moveKey(t)
+	s, r := newSession(func(string) (string, error) { return "attached csrc0\n", nil })
+	ctx := context.Background()
+	if err := s.ClassicPrepare(ctx, key, "10.215.86.115 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClassicAttach(ctx, classicServer(), []ClassicDrive{{Index: 0, Path: "/dev/xvda"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClassicDetach(ctx, classicServer()); err != nil {
+		t.Fatal(err)
+	}
+	for i, sc := range r.scripts {
+		if !strings.Contains(sc, "V2V_BM_DIR='"+ClassicDir+"'") && !strings.Contains(sc, "DEST='"+ClassicDir+"/") {
+			t.Errorf("script %d does not run in the Classic folder", i)
+		}
 	}
 }
 
@@ -104,6 +131,24 @@ func TestStartClassicFetchSendsTheDevicePairs(t *testing.T) {
 	if !strings.Contains(r.last(), "PAIRS='csrc0:vdb:1 csrc2:vdc:0'") {
 		t.Fatal(r.last())
 	}
+	// a pair that writes a bare metal drive has its gaps zeroed whatever disk it is, boot or not
+	if err := s.StartClassicFetch(context.Background(), ClassicFetch{Pairs: []ClassicPair{{Source: "csrc0", Target: "bmd0", Boot: true, WholeDrive: true}, {Source: "csrc1", Target: "bmd1", WholeDrive: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.last(), "PAIRS='csrc0:bmd0:2 csrc1:bmd1:2'") {
+		t.Fatal(r.last())
+	}
+	// a boot disk on a bare metal drive may be made smaller; only a boot disk on a drive is ever asked to be
+	if err := s.StartClassicFetch(context.Background(), ClassicFetch{Pairs: []ClassicPair{
+		{Source: "csrc0", Target: "bmd0", Boot: true, WholeDrive: true, ShrinkToDrive: true},
+		{Source: "csrc1", Target: "bmd1", WholeDrive: true, ShrinkToDrive: true},
+		{Source: "csrc2", Target: "bmd2", Boot: true, WholeDrive: true, ShrinkToDrive: true, EFIRoom: true},
+		{Source: "csrc3", Target: "vdc", Boot: true, ShrinkToDrive: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.last(), "PAIRS='csrc0:bmd0:3 csrc1:bmd1:2 csrc2:bmd2:4 csrc3:vdc:1'") {
+		t.Fatal(r.last())
+	}
 	for _, bad := range []ClassicPair{{Source: "csrc0", Target: "vdb;x"}, {Source: "xvda", Target: "vdb"}, {Source: "csrc0"}} {
 		if err := s.StartClassicFetch(context.Background(), ClassicFetch{Pairs: []ClassicPair{bad}}); err == nil {
 			t.Errorf("%+v accepted", bad)
@@ -142,7 +187,7 @@ func TestClassicStatusReadsTheFetchAndNamesEachFailure(t *testing.T) {
 	if err != nil || st.Done || st.Phase != "write" || st.Bytes != 10 || len(st.Disks) != 1 {
 		t.Fatalf("%+v %v", st, err)
 	}
-	for code, want := range map[int]string{5: "classic-source-unreadable", 6: "classic-disk-write-failed", 7: "classic-disk-too-large", 8: "classic-fetch-stopped", 11: "classic-fetch-failed"} {
+	for code, want := range map[int]string{5: "classic-source-unreadable", 6: "classic-disk-write-failed", 7: "classic-disk-too-large", 8: "classic-fetch-stopped", 15: "classic-fetch-failed", 10: "bm-shrink-not-ext4", 11: "bm-shrink-layout", 12: "bm-shrink-no-fit", 13: "bm-shrink-scratch-too-small", 14: "bm-shrink-failed"} {
 		got := ClassicStatus{OVAStatus{Done: true, ExitCode: code, Tail: "x"}}.Err()
 		if help.CodeOf(got) != want {
 			t.Errorf("exit %d: %v", code, got)

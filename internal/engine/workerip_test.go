@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // planAt is a plan that keeps the address ip in the subnet sn of the test VPC.
@@ -120,6 +120,21 @@ func TestAMoveWhoseWorkerFindsNoFreeAddressFailsBeforeCreatingTheWorker(t *testi
 
 // An install can give workers a subnet of their own, so that they cannot touch the address pool of the subnets the
 // moved servers keep their addresses in. The address of the worker is still chosen and reserved there.
+// A plan that names its worker subnet puts the worker there, whatever the install's setting says (#748).
+func TestAPlansWorkerSubnetBeatsTheInstallsWorkerSubnet(t *testing.T) {
+	w, e := newWorld(t)
+	e.d.WorkerSubnet = "wsn"
+	p := planAt("sn", "10.0.0.20")
+	p.Worker.Subnet = "wsn-2"
+	moveOK(t, w, e, p)
+	if got := w.vpc.workerSpec.Placement.Subnet; got != "wsn-2" {
+		t.Fatalf("the worker went to subnet %q", got)
+	}
+	if w.index("SubnetAddresses:wsn-2") < 0 {
+		t.Fatalf("the worker's address is chosen in its own subnet: %v", w.calls)
+	}
+}
+
 func TestWorkersGoToTheWorkersSubnetWhenTheInstallSetsOne(t *testing.T) {
 	w, e := newWorld(t)
 	e.d.WorkerSubnet = "wsn"

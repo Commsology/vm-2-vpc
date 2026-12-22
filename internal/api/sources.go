@@ -1,12 +1,15 @@
 package api
 
 import (
+	"context"
 	"net/http"
+	"sync"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
 )
 
 // sourceName is the name of the source a plan means in the set in force, or "" when it has none (an OVA plan, a kind
@@ -49,6 +52,8 @@ type SourceView struct {
 	Reachable *bool      `json:"reachable,omitempty"`
 	CheckedAt *time.Time `json:"checkedAt,omitempty"`
 	Problem   string     `json:"problem,omitempty"`
+	// Account is the IBM Cloud account a Classic source reads; absent for every other kind.
+	Account *moves.ClassicAccountView `json:"account,omitempty"`
 }
 
 // listSources answers the sources in force with their last reachability check: a name lookup and a connection, made at
@@ -65,6 +70,7 @@ func (s *Server) listSources(w http.ResponseWriter, r *http.Request) {
 	if s.d.SourceCheck != nil {
 		reach = s.d.SourceCheck.Status(r.Context(), all)
 	}
+	accounts := s.classicAccounts(r.Context(), all)
 	for _, src := range all {
 		v := SourceView{Name: src.Name, Kind: string(src.Kind), Address: src.Address, Certificate: src.Certificate(),
 			Default: src.Default, State: string(src.State)}
@@ -72,7 +78,32 @@ func (s *Server) listSources(w http.ResponseWriter, r *http.Request) {
 			ok, at := rc.Reachable, rc.CheckedAt
 			v.Reachable, v.CheckedAt, v.Problem = &ok, &at, rc.Problem
 		}
+		if a, ok := accounts[src.Name]; ok {
+			v.Account = &a
+		}
 		out = append(out, v)
 	}
 	s.writeJSON(w, http.StatusOK, out)
+}
+
+// classicAccounts reads the account of every Classic source at once. The reads are kept, so a later call asks Classic for none.
+func (s *Server) classicAccounts(ctx context.Context, all []sources.Source) map[string]moves.ClassicAccountView {
+	out := map[string]moves.ClassicAccountView{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, src := range all {
+		if src.Kind != sources.Classic {
+			continue
+		}
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			a := s.d.Moves.ClassicAccount(ctx, name)
+			mu.Lock()
+			out[name] = a
+			mu.Unlock()
+		}(src.Name)
+	}
+	wg.Wait()
+	return out
 }

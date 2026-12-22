@@ -1,7 +1,18 @@
 // Copied from veeam-vpc-restore@14e0e58 web/src/pages/restore/Summary.tsx; changed: the fields of a move's plan, for both sources; a worker with no groups of its own gets the new server's.
+import { type Plan, type PlanDisk } from '../../api';
 import { gib } from '../../format';
+import { driveLabel } from './BareMetal';
 import { Notices } from './Notices';
 import { sourceName, sourceOfPlan, type Flow } from './flow';
+
+/** Where a disk goes: a drive of a bare metal server, or a Block Storage volume. A plan names a disk by name, or by device key only. */
+function diskTarget(plan: Plan, d: PlanDisk): string {
+  if (plan.target.kind === 'bare-metal') {
+    const x = plan.target.bareMetal?.disks?.find((e) => (e.disk ? e.disk === d.name : e.diskKey === d.key));
+    return driveLabel(x?.drive ?? 0, x?.driveGB ?? 0);
+  }
+  return `a ${d.capacityGB} GB ${d.volumeProfile} volume${d.role === 'boot' ? ' (boot)' : ''}`;
+}
 
 /** The choices that set what the move creates and what it costs, in plain words, then every warning. */
 export default function Summary({ flow }: { flow: Flow }) {
@@ -15,6 +26,11 @@ export default function Summary({ flow }: { flow: Flow }) {
     // v2vd sends the link without its query string, which is a secret
     rows.push(['OVA link', plan.ova.url]);
     if (plan.ova.sha256) rows.push(['OVA SHA-256', plan.ova.sha256]);
+  }
+  if (plan.image) {
+    rows.push(['Image link', plan.image.url]);
+    if (plan.image.format) rows.push(['Image format', plan.image.format]);
+    if (plan.image.sha256) rows.push(['Image SHA-256', plan.image.sha256]);
   }
   if (plan.hyperv) {
     rows.push(['Hyper-V host', plan.hyperv.host ?? '']);
@@ -50,7 +66,7 @@ export default function Summary({ flow }: { flow: Flow }) {
     ['Security groups', t.securityGroups?.length ? t.securityGroups.join(', ') : "none chosen, so the VPC's default group"],
     ['Worker', `${plan.worker.profile}, image ${plan.worker.image}, ${plan.worker.bootGB} GB boot volume`],
     ['Worker security groups', plan.worker.securityGroups?.length ? plan.worker.securityGroups.join(', ') : t.securityGroups?.length ? "the new server's groups" : "none chosen, so the VPC's default group"],
-    ['Disks', plan.disks.map((d) => `${d.name}: ${gib(d.sizeBytes)} to a ${d.capacityGB} GB ${d.volumeProfile} volume${d.role === 'boot' ? ' (boot)' : ''}`).join('; ')],
+    ['Disks', plan.disks.map((d) => `${d.name}: ${gib(d.sizeBytes)} to ${diskTarget(plan, d)}`).join('; ')],
   );
   if (plan.warm) {
     const w = plan.warm;

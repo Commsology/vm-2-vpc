@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // The worker reads a Classic server's disks from its rescue system (spec 5.2 steps 5 and 6). The control side has already
@@ -20,6 +20,11 @@ import (
 // the worker never sees the password. The agent serves each disk read-only on a root-only socket; the worker forwards one
 // socket per disk over SSH with the move's key, connects each to a /dev/nbdN device with qemu-nbd --read-only, and links
 // it as /dev/csrc<n>. A detached fetch then writes the used blocks of each source device onto its target device (D326).
+
+// ClassicDir is the worker's memory-backed folder for what the Classic reading keeps: the move's key, the rescue system's host
+// key, the forwarded sockets and the state of each attached disk. It is not BMDir: a bare metal move reads a Classic server and
+// writes a bare metal server on one worker, and the two must not share a host key file, a drive number or a detach.
+const ClassicDir = "/run/v2v-classic"
 
 // ClassicServer is a Classic server in its rescue system. Marker is what rescue.Prepare wrote to the rescue system's memory:
 // every call checks it, so a server that restarted into its own system is never read.
@@ -64,14 +69,15 @@ func (s *Session) ClassicPrepare(ctx context.Context, key []byte, hostKey string
 	if err != nil {
 		return err
 	}
-	if _, err := s.R.RunInput(ctx, string(keyScript), bytes.NewReader(key)); err != nil {
+	if _, err := s.R.RunInput(ctx, envHeader(map[string]string{"V2V_BM_DIR": ClassicDir})+string(keyScript), bytes.NewReader(key)); err != nil {
 		return fmt.Errorf("could not put the move's SSH key on the worker: %w", err)
 	}
-	return s.uploadBM(ctx, BMDir+"/known_hosts", []byte(hostKey+"\n"), "0600")
+	return s.uploadBM(ctx, ClassicDir+"/known_hosts", []byte(hostKey+"\n"), "0600")
 }
 
 // runClassic runs one of the classic-*.sh worker scripts after the SSH settings of bm-ssh.sh and classic-ssh.sh.
 func (s *Session) runClassic(ctx context.Context, name string, env map[string]string) (string, error) {
+	env["V2V_BM_DIR"] = ClassicDir
 	var text bytes.Buffer
 	for _, n := range []string{"bm-ssh.sh", "classic-ssh.sh", name} {
 		b, err := scripts.ReadFile("scripts/" + n)
@@ -135,10 +141,17 @@ func (s *Session) ClassicDetach(ctx context.Context, srv ClassicServer) error {
 
 // ClassicPair is one source device, csrc<n>, and the target device, without /dev, that its disk is written onto. Boot says
 // that the disk is the guest's boot disk: on it, the bytes the copy does not write inside the first 64 GiB are zeroed, because
-// the target volume is made from a stock image that left its own data there (classiccopy.StockImageBytes).
+// the target volume is made from a stock image that left its own data there (classiccopy.StockImageBytes). WholeDrive says
+// the target is a bare metal drive, which holds the stock image's data and the last run's over its whole length: every gap of
+// the disk, on any disk, is zeroed. ShrinkToDrive, on a boot disk written onto a bare metal drive, says the disk is made smaller
+// when it does not fit the drive (spec 22), and EfiRoom that the drive must also keep room after the disk for the EFI partition
+// that the conversion of a BIOS guest adds.
 type ClassicPair struct {
 	Source, Target string
 	Boot           bool
+	WholeDrive     bool
+	ShrinkToDrive  bool
+	EFIRoom        bool
 }
 
 // ClassicFetch is what the worker is asked to copy: each pair in order, boot disk first. The worker copies the blocks that
@@ -157,10 +170,18 @@ func (s *Session) StartClassicFetch(ctx context.Context, f ClassicFetch) error {
 		if !classicSrcRE.MatchString(p.Source) || !classicDstRE.MatchString(p.Target) {
 			return fmt.Errorf("the pair %q to %q is not one the worker accepts", p.Source, p.Target)
 		}
-		pairs[i] = p.Source + ":" + p.Target + ":0"
-		if p.Boot {
-			pairs[i] = p.Source + ":" + p.Target + ":1"
+		flag := "0"
+		switch {
+		case p.WholeDrive && p.Boot && p.ShrinkToDrive && p.EFIRoom:
+			flag = "4"
+		case p.WholeDrive && p.Boot && p.ShrinkToDrive:
+			flag = "3"
+		case p.WholeDrive:
+			flag = "2"
+		case p.Boot:
+			flag = "1"
 		}
+		pairs[i] = p.Source + ":" + p.Target + ":" + flag
 	}
 	body, err := fetchScript("classic-fetch.sh")
 	if err != nil {
@@ -178,7 +199,7 @@ type ClassicStatus struct{ OVAStatus }
 
 // Err is nil until the fetch is done and succeeded. The worker's exit code says what failed: 4 a download from Object Storage
 // that failed (an image fetch only), 5 a source device that cannot be read, 6 writing a disk, 7 a source larger than its target,
-// 8 a fetch that stopped without finishing, 9 an exported disk whose size is not the one its footer gave (an image fetch only).
+// 8 a fetch that stopped without finishing, 10 to 14 a boot disk that cannot be made smaller to fit its drive (spec 22), 9 an exported disk whose size is not the one its footer gave (an image fetch only).
 func (c ClassicStatus) Err() error {
 	if !c.Done || c.ExitCode == 0 {
 		return nil
@@ -196,8 +217,21 @@ func (c ClassicStatus) Err() error {
 		return help.Errorf("classic-disk-too-large", lastLineOf(c.Tail))
 	case 8:
 		return help.Errorf("classic-fetch-stopped", c.Tail)
+	case 10, 11, 12, 13, 14:
+		code := map[int]string{10: "bm-shrink-not-ext4", 11: "bm-shrink-layout", 12: "bm-shrink-no-fit", 13: "bm-shrink-scratch-too-small", 14: "bm-shrink-failed"}[c.ExitCode]
+		return help.Errorf(code, strings.TrimPrefix(lastLineOf(c.Tail), "v2v-reader: "))
 	}
 	return help.Errorf("classic-fetch-failed", c.ExitCode, c.Tail)
+}
+
+// ErrToVolume is Err for a fetch onto the volumes of a virtual server: a boot disk that cannot be made smaller to fit its volume
+// (exit 10 to 14, spec 23) is named by the volume, not a bare metal drive.
+func (c ClassicStatus) ErrToVolume() error {
+	if !c.Done || c.ExitCode < 10 || c.ExitCode > 14 {
+		return c.Err()
+	}
+	code := map[int]string{10: "vsi-shrink-not-ext4", 11: "vsi-shrink-layout", 12: "vsi-shrink-no-fit", 13: "vsi-shrink-scratch-too-small", 14: "vsi-shrink-failed"}[c.ExitCode]
+	return help.Errorf(code, strings.TrimPrefix(lastLineOf(c.Tail), "v2v-reader: "))
 }
 
 // ClassicStatus reads the state of the detached fetch. It works from any Session on the same worker.

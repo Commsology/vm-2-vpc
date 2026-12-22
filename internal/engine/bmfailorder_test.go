@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // A bare metal move that fails before the restart asks for the server's deletion at once, and starts the source VM as

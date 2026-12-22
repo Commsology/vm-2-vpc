@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
 )
 
 func TestLineSaysWhatEachPartitionDidAndWhatTheDiskWrites(t *testing.T) {
@@ -51,7 +51,7 @@ func TestListWritesTheReportBesideTheExtentsAndRunCompletesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "list")
-	l, err := List(src, false, out, &fakeFsck{}, func(string) {})
+	l, err := List(src, ZeroNone, out, &fakeFsck{}, func(string) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestListWritesTheReportBesideTheExtentsAndRunCompletesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &fakeFsck{}
-	if err := Run(src, dst, false, out, filepath.Join(dir, "progress"), 0, l.Total, f, func(string) {}); err != nil {
+	if err := Run(src, dst, ZeroNone, out, filepath.Join(dir, "progress"), 0, l.Total, f, func(string) {}); err != nil {
 		t.Fatal(err)
 	}
 	rep, err = ReadReport(out + ReportSuffix)
@@ -95,7 +95,7 @@ func TestRunCopiesAPartitionWholeWhenTheFsckOfTheCopyFails(t *testing.T) {
 	if err := os.WriteFile(src, d.b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	l, err := List(src, false, out, &fakeFsck{}, func(string) {})
+	l, err := List(src, ZeroNone, out, &fakeFsck{}, func(string) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestRunCopiesAPartitionWholeWhenTheFsckOfTheCopyFails(t *testing.T) {
 	}
 	f := &fakeFsck{failures: []error{errors.New("e2fsck exited 4: Pass 2: directory corrupted")}}
 	var log []string
-	if err := Run(src, dst, false, out, filepath.Join(dir, "progress"), 0, l.Total, f, func(s string) { log = append(log, s) }); err != nil {
+	if err := Run(src, dst, ZeroNone, out, filepath.Join(dir, "progress"), 0, l.Total, f, func(s string) { log = append(log, s) }); err != nil {
 		t.Fatal(err)
 	}
 	got := mustRead(t, dst)
@@ -136,7 +136,7 @@ func TestRunWithNoReportFileStillCopies(t *testing.T) {
 	if err := WriteExtents(list, []guestcopy.Extent{ext(0, 4096)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Run(src, dst, false, list, filepath.Join(dir, "p"), 0, 4096, &fakeFsck{}, func(string) {}); err != nil {
+	if err := Run(src, dst, ZeroNone, list, filepath.Join(dir, "p"), 0, 4096, &fakeFsck{}, func(string) {}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(list + ReportSuffix); !errors.Is(err, os.ErrNotExist) {

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 func goodClassicPlan(kind string) Plan {
@@ -141,21 +141,85 @@ func TestClassicNetworkStorageNeedsTheOwnersWordThatItStaysBehind(t *testing.T) 
 	}
 }
 
-func TestClassicAddressCannotMove(t *testing.T) {
+func TestClassicPublicAddressCannotMove(t *testing.T) {
+	p := keepPrivatePlan()
+	p.Classic.KeepAddress = false
+	p.Target.IP = p.Classic.PublicIP
+	msg := classicRefusal(t, p, "0.0.0.0/0", "classic-public-address-cannot-move")
+	if !strings.Contains(msg, "203.0.113.10") || !strings.Contains(msg, "10.118.0.10") {
+		t.Errorf("the message does not name the public address and the private one that can be kept: %q", msg)
+	}
+	if contains(classicCodes(goodClassicPlan(SourceClassicVSI), "10.250.0.0/24"), "classic-public-address-cannot-move") {
+		t.Error("a plan with a new address was refused")
+	}
+}
+
+// keepPrivatePlan keeps the Classic server's private address: it is read by image capture, so no worker in the target VPC
+// needs to reach the server, and the subnet 10.118.0.0/24 holds the address.
+func keepPrivatePlan() Plan {
+	p := goodClassicPlan(SourceClassicVSI)
+	p.Classic.ReadWay = ReadWayImage
+	p.Classic.KeepAddress = true
+	p.Target.IP = p.Classic.PrivateIP
+	return p
+}
+
+var keepCodes = []string{"classic-public-address-cannot-move", "classic-keep-address-ip", "classic-keep-address-read-way",
+	"classic-keep-address-not-in-subnet", "classic-address-in-classic-blocks"}
+
+func TestClassicPrivateAddressCanBeKept(t *testing.T) {
 	for name, edit := range map[string]func(*Plan){
-		"asked to keep":     func(p *Plan) { p.Classic.KeepAddress = true },
-		"target is private": func(p *Plan) { p.Target.IP = p.Classic.PrivateIP },
-		"target is public":  func(p *Plan) { p.Target.IP = p.Classic.PublicIP },
+		"asked to keep":            func(*Plan) {},
+		"target is the private IP": func(p *Plan) { p.Classic.KeepAddress = false },
 	} {
-		p := goodClassicPlan(SourceClassicVSI)
+		p := keepPrivatePlan()
 		edit(&p)
-		msg := classicRefusal(t, p, "0.0.0.0/0", "classic-address-cannot-move")
-		if !strings.Contains(msg, "10.118.0.10") || !strings.Contains(msg, "203.0.113.10") {
-			t.Errorf("%s: the message does not show both Classic addresses: %q", name, msg)
+		codes := classicCodes(p, "10.118.0.0/24")
+		for _, c := range keepCodes {
+			if contains(codes, c) {
+				t.Errorf("%s: refused with %s: %v", name, c, codes)
+			}
+		}
+		if !hasCodeIn(messageCodes(p.Warnings()), "note-classic-keep-address") {
+			t.Errorf("%s: no note-classic-keep-address in %v", name, messageCodes(p.Warnings()))
 		}
 	}
-	if contains(classicCodes(goodClassicPlan(SourceClassicVSI), "10.250.0.0/24"), "classic-address-cannot-move") {
-		t.Error("a plan with a new address was refused")
+	if hasCodeIn(messageCodes(goodClassicPlan(SourceClassicVSI).Warnings()), "note-classic-keep-address") {
+		t.Error("a plan with a new address carries the keep-address note")
+	}
+}
+
+func TestClassicKeptAddressInClassicsBlocksIsNotRefused(t *testing.T) {
+	// the blocks matter only to a VPC connected to Classic, and a VPC that takes over the server's own range is not
+	p := keepPrivatePlan()
+	p.Classic.PrivateIP, p.Target.IP = "10.2.0.10", "10.2.0.10"
+	if codes := classicCodes(p, "10.2.0.0/24"); contains(codes, "classic-address-in-classic-blocks") {
+		t.Errorf("refused: %v", codes)
+	}
+}
+
+func TestClassicKeepPrivateAddressRefusals(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit func(*Plan)
+		cidr string
+		code string
+		want string
+	}{
+		"no target.ip":      {func(p *Plan) { p.Target.IP = "" }, "10.118.0.0/24", "classic-keep-address-ip", "10.118.0.10"},
+		"another target.ip": {func(p *Plan) { p.Target.IP = "10.118.0.20" }, "10.118.0.0/24", "classic-keep-address-ip", "10.118.0.20"},
+		"read from rescue":  {func(p *Plan) { p.Classic.ReadWay = "" }, "10.118.0.0/24", "classic-keep-address-read-way", "readWay: image"},
+		"warm agent move": {func(p *Plan) {
+			p.Classic.ReadWay = ""
+			p.Mode, p.SourceMode = ModeWarm, SourceModeAgent
+		}, "10.118.0.0/24", "classic-keep-address-read-way", "agent"},
+		"subnet without it": {func(*Plan) {}, "10.250.0.0/24", "classic-keep-address-not-in-subnet", "10.250.0.0/24"},
+	} {
+		p := keepPrivatePlan()
+		tc.edit(&p)
+		msg := classicRefusal(t, p, tc.cidr, tc.code)
+		if !strings.Contains(msg, tc.want) {
+			t.Errorf("%s: %q does not say %q", name, msg, tc.want)
+		}
 	}
 }
 
@@ -195,6 +259,12 @@ func TestClassicWindowsServerIsNotProvedForRescue(t *testing.T) {
 	msg = classicRefusal(t, bm, "10.250.0.0/24", "classic-rescue-not-proved")
 	if strings.Contains(msg, "readWay") {
 		t.Errorf("a bare metal server has no image capture way: %q", msg)
+	}
+	if !strings.Contains(msg, "public address") {
+		t.Errorf("a bare metal server's message does not give the tested reason: %q", msg)
+	}
+	if !strings.Contains(msg, "warm move") || !strings.Contains(msg, "in-guest agent") {
+		t.Errorf("a bare metal server's message does not say to use the warm move with the in-guest agent: %q", msg)
 	}
 	for _, kind := range []string{SourceClassicVSI, SourceClassicBM} {
 		if contains(classicCodes(goodClassicPlan(kind), "10.250.0.0/24"), "classic-rescue-not-proved") {
@@ -337,16 +407,15 @@ func TestClassicPlanIsHeldToTheExistingDiskAndTargetLimits(t *testing.T) {
 	for _, kind := range []string{SourceClassicVSI, SourceClassicBM} {
 		win := classicBareMetalPlan(kind)
 		win.Guest.Family, win.Guest.OSSystem, win.Guest.OSVersion = "windows", "windows-server", "2022"
-		small := classicBareMetalPlan(kind)
-		small.Target.BareMetal.Disks[0].DriveGB = 10
+		smallData := classicBareMetalPlan(kind)
+		smallData.Target.BareMetal.Disks[1].DriveGB = 10
 		for name, tc := range map[string]struct {
 			p    Plan
 			code string
 		}{
-			"windows onto bare metal":     {win, "bm-windows-not-supported"},
-			"bios guest onto bare metal":  {classicBareMetalPlan(kind), "bm-no-efi-partition"},
-			"drive too small":             {small, "bm-boot-disk-too-large"},
-			"bare metal target not built": {classicBareMetalPlan(kind), "bm-source-not-vsphere"},
+			"windows onto bare metal":    {win, "bm-windows-not-supported"},
+			"bios guest onto bare metal": {classicBareMetalPlan(kind), "bm-no-efi-partition"},
+			"data drive too small":       {smallData, "bm-data-disk-too-large"},
 		} {
 			if !contains(classicCodes(tc.p, "10.250.0.0/24"), tc.code) {
 				t.Errorf("%s, %s: want %s, got %v", kind, name, tc.code, classicCodes(tc.p, "10.250.0.0/24"))
@@ -357,6 +426,47 @@ func TestClassicPlanIsHeldToTheExistingDiskAndTargetLimits(t *testing.T) {
 	efi.Guest.Firmware = "efi"
 	if contains(classicCodes(efi, "10.250.0.0/24"), "bm-no-efi-partition") {
 		t.Error("an EFI guest was refused for its firmware")
+	}
+}
+
+// A Classic server of either kind may go onto a VPC bare metal server (#441, #509): read from its rescue system, a BIOS guest
+// converted to UEFI (D355). What the move cannot do on a bare metal target is refused where the plan is written.
+func classicToBareMetalPlan(kind string) Plan {
+	p := classicBareMetalPlan(kind)
+	p.Target.StockImage = "ibm-ubuntu-24-04-1-minimal-amd64-3"
+	p.Target.Profile = "mx3d-metal-24x192"
+	p.Target.BareMetal.BiosToUEFI = BiosConvert
+	return p
+}
+
+func TestAClassicServerMayMoveOntoABareMetalServer(t *testing.T) {
+	for _, kind := range []string{SourceClassicVSI, SourceClassicBM} {
+		p := classicToBareMetalPlan(kind)
+		if errs := classicCodes(p, "10.250.0.0/24"); len(errs) != 0 {
+			t.Errorf("%s onto bare metal was refused: %v", kind, errs)
+		}
+		if !BareMetalSource(kind) || !strings.Contains(BareMetalSourceList(), kind) {
+			t.Errorf("%s is not in the sources a bare metal server takes: %s", kind, BareMetalSourceList())
+		}
+	}
+}
+
+func TestAClassicServerOntoBareMetalIsReadFromRescueOnly(t *testing.T) {
+	p := classicToBareMetalPlan(SourceClassicVSI)
+	p.Classic.ReadWay = ReadWayImage
+	if !contains(classicCodes(p, "10.250.0.0/24"), "classic-bm-target-rescue-only") {
+		t.Errorf("an image read onto bare metal was not refused: %v", classicCodes(p, "10.250.0.0/24"))
+	}
+	for _, kind := range []string{SourceClassicVSI, SourceClassicBM} {
+		win := classicToBareMetalPlan(kind)
+		win.Guest.Family, win.Guest.OSSystem, win.Guest.OSVersion = "windows", "windows-server", "2022"
+		msg := classicRefusal(t, win, "10.250.0.0/24", "classic-rescue-not-proved")
+		if strings.Contains(msg, "readWay: image") {
+			t.Errorf("%s: a Windows server onto bare metal is offered a way the target does not take: %s", kind, msg)
+		}
+		if !contains(classicCodes(win, "10.250.0.0/24"), "bm-windows-not-supported") {
+			t.Errorf("%s: Windows onto bare metal was not refused", kind)
+		}
 	}
 }
 
@@ -396,12 +506,31 @@ func TestAWindowsClassicPlanTellsOfTheNewAdministratorPasswordAndTheClock(t *tes
 	}
 }
 
+// Which Administrator password the new server accepts was not the same in every lab run: the one VPC sets at first boot worked
+// and Classic's was rejected on 3 of 3 servers of the third run, and the opposite on a server of the second (#884). The note
+// names both, says which to try first, and does not claim that either is the one.
+func TestTheWindowsClassicPasswordNoteNamesBothPasswordsAndSaysWhichToTryFirstWithoutAssertingOne(t *testing.T) {
+	p := windowsImagePlan()
+	p.Target.SSHKey = "winkey"
+	got := windowsClassicNotes(p)[0].Message
+	for _, want := range []string{"try", "first", "instance-initialization-values", "winkey", "Classic records", "if it is rejected"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in %q", want, got)
+		}
+	}
+	for _, bad := range []string{"no longer works", "came with the copy", "is a new one"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("the note asserts one password with %q: %q", bad, got)
+		}
+	}
+}
+
 func TestAWindowsClassicPlanWarnsThatTheServersSecurityGroupsMustLetTheControlServerReachRemoteDesktopOrWinRM(t *testing.T) {
 	p := windowsImagePlan()
 	p.Target.SecurityGroups = []string{"v2v-sg"}
 	var got *help.Message
 	for _, w := range p.Warnings() {
-		if w.Code == "note-classic-windows-reach" {
+		if w.Code == "plan-confirm-reach" {
 			w := w
 			got = &w
 		}
@@ -416,13 +545,13 @@ func TestAWindowsClassicPlanWarnsThatTheServersSecurityGroupsMustLetTheControlSe
 	}
 	p.Target.SecurityGroups = nil
 	for _, w := range p.Warnings() {
-		if w.Code == "note-classic-windows-reach" && !strings.Contains(w.Message, "default security group") {
+		if w.Code == "plan-confirm-reach" && !strings.Contains(w.Message, "default security group") {
 			t.Errorf("a plan with no group names the VPC's default group: %s", w.Message)
 		}
 	}
 	for _, w := range goodClassicPlan(SourceClassicVSI).Warnings() {
-		if w.Code == "note-classic-windows-reach" {
-			t.Errorf("a Linux plan has %s", w.Code)
+		if w.Code == "plan-confirm-reach" && strings.Contains(w.Message, "3389") {
+			t.Errorf("a Linux plan names a Windows port: %s", w.Message)
 		}
 	}
 }

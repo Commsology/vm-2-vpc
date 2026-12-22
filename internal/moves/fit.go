@@ -3,10 +3,10 @@ package moves
 import (
 	"sort"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // The limits v2vd keeps to when it starts moves.
@@ -16,7 +16,7 @@ const (
 	// NFCMax is the most NFC connections the running moves may hold on one vCenter, under its limit of about 52.
 	NFCMax = 48
 	// VBRMax is the most Veeam moves one VBR server feeds at once (P-11, B-110).
-	VBRMax = 2
+	VBRMax = plan.VeeamMoveLimit
 )
 
 // RunningMove is a move whose record says it is running, or one about to start. Live says a process still holds it;
@@ -44,11 +44,14 @@ func SameTarget(a, b plan.Target) bool {
 // sources; SameMachine does. An OVA plan names no machine, so it is never the same as another plan: only its server
 // name and address can clash.
 func SameVM(a, b plan.Plan) bool {
-	if a.SourceKind() == plan.SourceOVA || b.SourceKind() == plan.SourceOVA {
+	if a.IsFile() || b.IsFile() {
 		return false
 	}
 	if a.IsClassic() || b.IsClassic() {
 		return a.SourceKind() == b.SourceKind() && a.Classic != nil && b.Classic != nil && a.Classic.ID == b.Classic.ID
+	}
+	if a.IsMachine() || b.IsMachine() {
+		return a.SourceKind() == b.SourceKind() && a.Machine != nil && b.Machine != nil && a.Machine.Address == b.Machine.Address
 	}
 	if a.SourceKind() == plan.SourceOCPV || b.SourceKind() == plan.SourceOCPV {
 		return a.SourceKind() == b.SourceKind() && a.OCPV != nil && b.OCPV != nil && a.OCPV.Namespace == b.OCPV.Namespace && a.OCPV.VM == b.OCPV.VM
@@ -108,7 +111,7 @@ func nfcNeed(p plan.Plan) int { return NFCPerDisk * len(p.Disks) }
 // usesNFC is whether a move of this plan reads a vSphere VM over NFC connections. A Veeam move reads a backup and an
 // OVA move downloads a file; neither holds one.
 func usesNFC(p plan.Plan) bool {
-	return p.SourceKind() != plan.SourceVeeam && p.SourceKind() != plan.SourceOVA && p.SourceKind() != plan.SourceHyperV && p.SourceKind() != plan.SourceOCPV && !p.IsClassic()
+	return p.SourceKind() != plan.SourceVeeam && !p.IsFile() && p.SourceKind() != plan.SourceHyperV && p.SourceKind() != plan.SourceOCPV && !p.IsClassic() && !p.IsMachine()
 }
 
 func isVeeam(p plan.Plan) bool { return p.SourceKind() == plan.SourceVeeam }

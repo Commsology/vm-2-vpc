@@ -9,9 +9,9 @@ import (
 	"path"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/reader"
+	"github.com/neil1taylor/vm-2-vpc/internal/reader"
 )
 
 // TicketHandler serves NFC tickets to the reader on the worker, which reaches it through an SSH

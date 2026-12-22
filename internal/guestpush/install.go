@@ -7,4 +7,8 @@ const (
 	CustomerInstallWindows   = "v2v-guest.exe install (in an administrator prompt)"
 	CustomerUninstallLinux   = "sudo v2v-guest uninstall"
 	CustomerUninstallWindows = "v2v-guest.exe uninstall (in an administrator prompt)"
+	// WinRMCertificateCommand prints, in a PowerShell prompt on the Windows server, the SHA-256 fingerprint of the certificate its
+	// WinRM HTTPS listener shows: the value for agent.winrmCertSHA256 in the plan.
+	WinRMCertificateCommand = `$t=(Get-ChildItem WSMan:\localhost\Listener\*\CertificateThumbprint).Value; ` +
+		`[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash((Get-Item Cert:\LocalMachine\My\$t).RawData)) -replace '-'`
 )

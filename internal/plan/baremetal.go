@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestos"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestos"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // Target kinds.
@@ -45,7 +45,7 @@ type BareMetalTarget struct {
 	// KeepFailedHours is how long a server that failed its confirm step is kept before the tool deletes it. Nil means
 	// the default, 2; 0 deletes it at once; the most is 24.
 	KeepFailedHours *int `yaml:"keepFailedHours,omitempty" json:"keepFailedHours,omitempty"`
-	// BiosToUEFI is refuse (the default) or convert, which is not built yet.
+	// BiosToUEFI is refuse (the default) or convert (spec 3.7, D355).
 	BiosToUEFI string `yaml:"biosToUefi,omitempty" json:"biosToUefi,omitempty"`
 	// ReuseServer names an existing bare metal server, by name or id, that the move reinitializes instead of ordering a
 	// new one (spec 16). The tool never deletes it.
@@ -112,7 +112,7 @@ func (p *Plan) migrateDiskNames() {
 
 // bareMetalSources is every source kind a bare metal target may take. It is the one place that limits a bare metal
 // move to a kind of source: adding a kind here lifts the limit for it and nothing else.
-var bareMetalSources = map[string]bool{SourceVSphere: true, SourceOVA: true, SourceHyperV: true, SourceOCPV: true}
+var bareMetalSources = map[string]bool{SourceVSphere: true, SourceOVA: true, SourceImage: true, SourceHyperV: true, SourceOCPV: true, SourceClassicVSI: true, SourceClassicBM: true, SourceMachine: true}
 
 // BareMetalSourceList names the source kinds a bare metal target takes, in order, for a refusal.
 func BareMetalSourceList() string {
@@ -217,8 +217,41 @@ func (p Plan) checkBareMetal() []error {
 	}
 	errs = append(errs, bm.checkSettings()...)
 	errs = append(errs, p.checkBareMetalDrives(*bm)...)
+	errs = append(errs, p.checkBiosConvert(*bm)...)
 	errs = append(errs, p.checkBareMetalLicence()...)
 	return errs
+}
+
+// espBytes is what the conversion of a BIOS guest (D357) adds after the guest's partitions: the 512 MiB EFI system
+// partition, and 1 MiB for the alignment of its start. The backup partition table at the end of the drive is 33 sectors,
+// inside the margin below.
+const espBytes = 513 << 20
+
+// checkBiosConvert applies the plan's biosToUefi: convert to a guest that boots by BIOS (D355). Firmware "efi" is not
+// converted, so nothing here applies to it. The conversion installs shim and GRUB with dpkg, so only a system that uses
+// dpkg may have it (D356), and the EFI partition goes in the drive's space after the disk (D357).
+func (p Plan) checkBiosConvert(bm BareMetalTarget) []error {
+	if bm.BiosToUEFIMode() != BiosConvert || p.Guest.Firmware == "efi" {
+		return nil
+	}
+	if g := p.Guest.bareMetalGuest(); g.System != "ubuntu" && g.System != "debian" {
+		return []error{help.Errorf("bm-uefi-convert-needs-apt", g)}
+	}
+	for _, d := range p.Disks {
+		if d.Role != RoleBoot {
+			continue
+		}
+		size := d.SizeBytes
+		if size == 0 {
+			size = int64(d.CapacityGB) << 30
+		}
+		for _, drive := range bm.Disks {
+			if drive.Maps(d) && drive.DriveGB > 0 && !p.shrinksBootDisk() && size+espBytes+(1<<20) > int64(drive.DriveGB)*driveGBBytes {
+				return []error{help.Errorf("bm-uefi-no-room", d.Name, size>>20, int64(drive.DriveGB)*driveGBBytes>>20, drive.DriveGB)}
+			}
+		}
+	}
+	return nil
 }
 
 // checkBareMetalGuest refuses a guest that no bare metal run has booted, and one whose network card driver the plan
@@ -255,7 +288,6 @@ func (b BareMetalTarget) checkSettings() []error {
 	switch b.BiosToUEFIMode() {
 	case BiosRefuse:
 	case BiosConvert:
-		errs = append(errs, help.Errorf("bm-bios-to-uefi-not-built"))
 	default:
 		unknown("biosToUefi", b.BiosToUEFI, BiosRefuse, BiosConvert)
 	}
@@ -263,6 +295,43 @@ func (b BareMetalTarget) checkSettings() []error {
 		errs = append(errs, help.Errorf("bm-keep-failed-hours-out-of-range", h))
 	}
 	return errs
+}
+
+// shrinksBootDisk says whether a boot disk larger than its drive is left to the move to make smaller (spec 22). Only a Classic
+// source is: the plan cannot read how much of the disk is used, and the move checks that in the fetch step, before it writes anything to the drive. Any other
+// source still refuses a disk larger than the drive, because its owner can shrink the disk there.
+func (p Plan) shrinksBootDisk() bool {
+	k := p.SourceKind()
+	return k == SourceClassicVSI || k == SourceClassicBM
+}
+
+// bootDiskNeedsShrink says whether the plan's boot disk, with the EFI partition that the conversion of a BIOS guest adds, does
+// not fit the drive it goes to. The plan's warning, its skip of bm-uefi-no-room and the move's fit check use this one rule (spec
+// 22.3); the move's copy is classiccopy.NeedsShrink.
+func (p Plan) bootDiskNeedsShrink() bool {
+	bm := p.Target.BareMetal
+	if bm == nil {
+		return false
+	}
+	room := int64(0)
+	if bm.BiosToUEFIMode() == BiosConvert && p.Guest.Firmware != "efi" {
+		room = espBytes
+	}
+	for _, d := range p.Disks {
+		if d.Role != RoleBoot {
+			continue
+		}
+		size := d.SizeBytes
+		if size == 0 {
+			size = int64(d.CapacityGB) << 30
+		}
+		for _, drive := range bm.Disks {
+			if drive.Maps(d) && drive.DriveGB > 0 && size+room > int64(drive.DriveGB)*driveGBBytes {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // checkBareMetalDrives gives each source disk its own drive, and checks the disk fits it from the drive sizes the plan
@@ -305,7 +374,7 @@ func (p Plan) checkBareMetalDrives(bm BareMetalTarget) []error {
 		if size == 0 {
 			size = int64(d.CapacityGB) << 30
 		}
-		if drive.DriveGB > 0 && size > int64(drive.DriveGB)*driveGBBytes {
+		if drive.DriveGB > 0 && size > int64(drive.DriveGB)*driveGBBytes && !(boot && p.shrinksBootDisk()) {
 			code := "bm-data-disk-too-large"
 			if boot {
 				code = "bm-boot-disk-too-large"
@@ -356,6 +425,9 @@ func (p Plan) bareMetalWarnings() []help.Message {
 		return nil
 	}
 	warns := []help.Message{help.New("note-bm-storage-unmanaged"), help.New("note-bm-no-tags")}
+	if p.shrinksBootDisk() && p.bootDiskNeedsShrink() {
+		warns = append(warns, help.New("note-bm-boot-disk-shrunk"))
+	}
 	if img, byol, ok := p.licenceImage(); ok && p.Guest.LicenceMode() == LicenceKeep && p.Guest.AcceptDoubleCharge &&
 		(img.System == "rhel" || img.System == "sles") && !byol {
 		warns = append(warns, help.New("licence-keep-double-charge-accepted", "IBM's "+img.String()+" stock image"))

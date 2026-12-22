@@ -1,5 +1,5 @@
 // Copied from veeam-vpc-restore@14e0e58 web/src/pages/Restore.tsx; changed: the five steps of a move (source and machine, network, proposed plan, review, start); /plan?saved=<id> opens a saved plan at Review; laid out as an IBM Cloud console create page, with the form on the left and a Summary panel on the right that holds Back and Next.
-import { Button, InlineLoading, ProgressIndicator, ProgressStep } from '@carbon/react';
+import { Button, InlineLoading, InlineNotification, ProgressIndicator, ProgressStep } from '@carbon/react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import ErrorNotice from '../components/ErrorNotice';
@@ -26,7 +26,7 @@ const steps = [
 const savedIdInUrl = () => new URLSearchParams(window.location.search).get('saved');
 
 export default function PlanMove() {
-  const { flow, step } = useWizard();
+  const { flow, step, parked } = useWizard();
   const [error, setError] = useState<unknown>(null);
   const [checkError, setCheckError] = useState<unknown>(null);
   const saved = useRef(savedIdInUrl());
@@ -66,6 +66,9 @@ export default function PlanMove() {
       setError(e);
     }
   }
+
+  const resume = () => setWizard((w) => (w.parked ? { flow: w.parked.flow, step: w.parked.step, parked: null } : w));
+  const discard = () => setWizard((w) => ({ ...w, parked: null }));
 
   const update = (patch: Partial<Flow>) => setWizard((w) => (w.flow ? { ...w, flow: { ...w.flow, ...patch } } : w));
   const setStep = (s: number) => setWizard((w) => ({ ...w, step: s }));
@@ -108,6 +111,12 @@ export default function PlanMove() {
     if (reason === null) setStep(step + 1);
   }, [nextWaiting, checking, checkError, reason, step]);
 
+  // a step can be clicked when everything from this step up to it lets the person go on, so a blocking reason cannot be skipped past
+  const reachable = (to: number) => {
+    for (let i = step; i < to; i++) if (whyBlocked(flow, i) !== null) return false;
+    return true;
+  };
+
   const { Page } = steps[step];
   const stepText = `Step ${step + 1} of ${steps.length}: ${steps[step].label}`;
   useDocumentTitle(`Plan a move – step ${step + 1} of ${steps.length}: ${steps[step].label}`);
@@ -126,9 +135,9 @@ export default function PlanMove() {
   return (
     <>
       <PageHeader crumbs={[{ href: '/moves', label: 'Moves' }]} title="Plan a move" />
-      <ProgressIndicator currentIndex={step} spaceEqually className="v2v-create-progress">
-        {steps.map((s) => (
-          <ProgressStep key={s.label} label={s.label} />
+      <ProgressIndicator currentIndex={step} spaceEqually className="v2v-create-progress" onChange={setStep}>
+        {steps.map((s, i) => (
+          <ProgressStep key={s.label} label={s.label} disabled={i > step && !reachable(i)} />
         ))}
       </ProgressIndicator>
       <div role="status" data-testid="announcement" className="cds--visually-hidden">
@@ -139,6 +148,25 @@ export default function PlanMove() {
           <h2 ref={heading} tabIndex={-1}>
             {steps[step].label}
           </h2>
+          {step === 0 && parked && (
+            <>
+              <InlineNotification
+                kind="info"
+                lowContrast
+                hideCloseButton
+                title="You have a plan in progress."
+                subtitle="This page starts a new plan. Your earlier plan is kept until you resume or discard it."
+              />
+              <div className="v2v-parked-actions">
+                <Button kind="tertiary" size="md" onClick={resume}>
+                  {`Resume your plan (step ${parked.step + 1}: ${steps[parked.step].label})`}
+                </Button>
+                <Button kind="ghost" size="md" onClick={discard}>
+                  Discard it
+                </Button>
+              </div>
+            </>
+          )}
           {error !== null && <ErrorNotice error={error} />}
           {flow === null && error === null && <InlineLoading description="Loading v2vd's settings" />}
           {flow && <Page flow={flow} update={update} />}

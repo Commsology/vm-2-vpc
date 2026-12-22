@@ -3,7 +3,8 @@ set -euo pipefail
 # BOOT_DEV is the written boot volume, VIRTIO_ISO the virtio-win ISO, VIOSTOR_REG the registry change that
 # makes viostor a boot driver, SAN_POLICY_REG the change that brings every disk online at boot, ACTIVATE_PS1 the activation script (uploaded to ACTIVATE_DEST in the folder
 # ACTIVATE_DIR), RHSRVANY_SRC the worker's rhsrvany.exe (uploaded to RHSRVANY_DEST), and SERVICE_REG the
-# registry change that makes the activation script a service that starts at every boot. With
+# registry change that makes the activation script a service that starts at every boot, and FENCE_RULE_NAMES the names of the
+# two firewall rules a warm agent move's fence leaves in the copy. With
 # TURN_OFF_CLOUDBASE_ACTIVATION set (licence keep, B-76) the guest's Cloudbase-Init licensing plugin is taken
 # out of its plugin list, because on first boot it sets IBM's KMS server and would overwrite the guest's own.
 export LIBGUESTFS_BACKEND=direct
@@ -91,6 +92,33 @@ if [ -n "$found" ]; then
   hivexregedit --merge --prefix 'HKEY_LOCAL_MACHINE\SYSTEM' "$work/SYSTEM" "$work/xen.reg"
   echo "Xen drivers switched off in the copy:$found"
 fi
+# fence-strip begin
+# The final pass of a warm agent move is taken with the fence on, so the copy holds the two Windows Firewall rules of the fence,
+# which block every address except the old worker's. The new server must not carry them. A rule made by netsh is a value named
+# by a GUID whose text holds |Name=<rule>|, so each value is found by that text and deleted. A copy with no such value, or no
+# firewall key, is left as it is.
+fw='\ControlSet001\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules'
+if hivexregedit --export --prefix 'HKEY_LOCAL_MACHINE\SYSTEM' "$work/SYSTEM" "$fw" > "$work/firewall.reg" 2> /dev/null; then
+  FENCE_NAMES="$FENCE_RULE_NAMES" awk '
+    BEGIN { n = split(ENVIRON["FENCE_NAMES"], names, " ") }
+    /^\[/ { key = $0; next }
+    /^"/ {
+      if (!match($0, /^"[^"]*"=/)) next
+      value = substr($0, 1, RLENGTH - 1)
+      for (i = 1; i <= n; i++) {
+        if (index($0, "|Name=" names[i] "|") > 0) {
+          if (!started) { print "Windows Registry Editor Version 5.00"; print ""; print key; started = 1 }
+          print value "=-"
+          break
+        }
+      }
+    }' "$work/firewall.reg" > "$work/fence.reg"
+  if [ -s "$work/fence.reg" ]; then
+    hivexregedit --merge --prefix 'HKEY_LOCAL_MACHINE\SYSTEM' "$work/SYSTEM" "$work/fence.reg"
+    echo "The fence rules were deleted from the copy"
+  fi
+fi
+# fence-strip end
 guestfish $KEY_ARGS -a "$BOOT_DEV" -i upload "$work/SYSTEM" /Windows/System32/config/SYSTEM
 
 if [ -n "${TURN_OFF_CLOUDBASE_ACTIVATION:-}" ]; then

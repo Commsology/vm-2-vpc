@@ -15,17 +15,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/auth"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/batch"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classic"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/ova"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/runner"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/version"
+	"github.com/neil1taylor/vm-2-vpc/internal/auth"
+	"github.com/neil1taylor/vm-2-vpc/internal/batch"
+	"github.com/neil1taylor/vm-2-vpc/internal/classic"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/ova"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/runner"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/version"
 )
 
 // Prefix is the path every call lives under.
@@ -71,6 +71,9 @@ type Deps struct {
 	VPC func(region string) (VPCLister, error)
 	// Settings are what GET /settings answers; v2vd builds them field by field, so none holds a secret.
 	Settings Settings
+	// SettingsNow, when set, builds the answer at each request, so a source a reload added or removed shows without a
+	// restart; Settings is then not read.
+	SettingsNow func() Settings
 	// Sessions serves the web interface's sign-in. Nil means only bearer tokens work.
 	Sessions Sessions
 	// UI is the built web interface (index.html and its assets). Nil serves no page.
@@ -126,7 +129,7 @@ func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
 // here, whatever route it takes. The address is decoded and cleared by ova.SafeURL, the one function that names an
 // OVA address for display, so no spelling of the address (escapes, a user name, a fragment) gets past a pattern.
 func redactPlans(text string) string {
-	if !strings.Contains(text, `"ova"`) {
+	if !strings.Contains(text, `"ova"`) && !strings.Contains(text, `"image"`) {
 		return text
 	}
 	dec := json.NewDecoder(strings.NewReader(text))
@@ -148,13 +151,13 @@ func redactPlans(text string) string {
 	return b.String()
 }
 
-// clearOVAURLs replaces the url of every "ova" object in the decoded JSON and says whether it changed anything.
+// clearOVAURLs replaces the url of every "ova" and "image" object in the decoded JSON and says whether it changed anything.
 func clearOVAURLs(v any) bool {
 	changed := false
 	switch t := v.(type) {
 	case map[string]any:
 		for k, e := range t {
-			if o, ok := e.(map[string]any); ok && k == "ova" {
+			if o, ok := e.(map[string]any); ok && (k == "ova" || k == "image") {
 				if u, ok := o["url"].(string); ok {
 					o["url"] = ova.SafeURL(u)
 					changed = true
@@ -217,6 +220,9 @@ func (s *Server) writeCoded(w http.ResponseWriter, status int, err error, next s
 
 // New returns the API as an http.Handler.
 func New(d Deps) http.Handler {
+	if d.Moves.AccountCache == nil {
+		d.Moves.AccountCache = moves.NewAccountCache()
+	}
 	s := &Server{d: d, mux: http.NewServeMux(), secrets: moves.SecretValues(d.Moves.Getenv),
 		limiter: &signInLimiter{now: time.Now, windows: map[string]signInWindow{}}}
 	for _, rt := range s.routes() {
@@ -273,6 +279,8 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/vsphere/vms", handle: s.vsphereVMs},
 		{method: "GET", path: "/hyperv/vms", handle: s.hypervVMs},
 		{method: "GET", path: "/ocpv/vms", handle: s.ocpvVMs},
+		{method: "GET", path: "/classic/virtual-servers/list", handle: s.classicServers(classic.VirtualServer)},
+		{method: "GET", path: "/classic/bare-metal-servers/list", handle: s.classicServers(classic.BareMetal)},
 		{method: "GET", path: "/classic/virtual-servers", handle: s.classicServer(classic.VirtualServer)},
 		{method: "GET", path: "/classic/bare-metal-servers", handle: s.classicServer(classic.BareMetal)},
 		{method: "GET", path: "/vpc/zones", handle: s.vpcZones},

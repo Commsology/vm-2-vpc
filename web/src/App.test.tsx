@@ -30,7 +30,7 @@ test('shows the shell with the e-mail, the version and the navigation when GET /
   render(<App />);
   await screen.findByText('neil@example.com');
   expect(await screen.findByText('v1.2.3')).toBeTruthy();
-  expect(screen.getAllByText('vSphere to VPC').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('VM to VPC').length).toBeGreaterThan(0);
   expect(screen.getAllByRole('link', { name: 'Moves' }).length).toBeGreaterThan(0);
   expect(screen.queryByRole('link', { name: 'Guide' })).toBeNull();
 });
@@ -84,7 +84,7 @@ test('a page link that does not exist says so and offers the way back', async ()
   installFakeApi({ 'GET /session': { json: session } });
   render(<App />);
   await screen.findByText('There is no page at /nope');
-  expect(document.title).toBe('Page not found – vSphere to VPC');
+  expect(document.title).toBe('Page not found – VM to VPC');
   fireEvent.click(screen.getByRole('link', { name: 'Go to the Moves page' }));
   await waitFor(() => expect(window.location.pathname).toBe('/moves'));
 });

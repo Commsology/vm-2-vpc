@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 type fakeRunner struct {
@@ -144,6 +144,17 @@ func TestGuestFixScript(t *testing.T) {
 	}
 	if !strings.Contains(read("etc/sysconfig/network-scripts/ifcfg-lo"), "IPADDR=127.0.0.1") {
 		t.Error("the loopback file must not change")
+	}
+	// A static keyfile that is removed leaves a stored DHCP profile that takes the card by its driver, so the new server
+	// does not depend on NetworkManager's built-in default (issue 759).
+	nm := read("etc/NetworkManager/system-connections/v2v-net.nmconnection")
+	for _, want := range []string{"[match]", "driver=virtio_net;", "method=auto"} {
+		if !strings.Contains(nm, want) {
+			t.Errorf("v2v-net.nmconnection lacks %q: %q", want, nm)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(root, "etc/NetworkManager/system-connections/v2v-net.nmconnection")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("v2v-net.nmconnection mode %v %v (NetworkManager ignores a keyfile others can read)", fi, err)
 	}
 }
 
@@ -351,5 +362,29 @@ func TestWaitReadyTimeOutAfterConnectingMentionsTheLastError(t *testing.T) {
 	err := s.WaitReady(context.Background(), 30*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "unable to authenticate") || strings.Contains(err.Error(), "security group") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestEFIOnlyBootReadsTheLayoutOnly(t *testing.T) {
+	t.Parallel()
+	for out, want := range map[string]bool{
+		"efi fallback\nefi-type wrong\ntable gpt\nbios-boot no\n": true,
+		"efi loader\ntable gpt\nbios-boot no\n":                   true,
+		"efi fallback\ntable gpt\nbios-boot yes\n":                false,
+		"efi none\ntable gpt\nbios-boot no\n":                     false,
+		"efi fallback\ntable msdos\nbios-boot yes\n":              false,
+	} {
+		s, r := newSession(func(string) (string, error) { return out, nil })
+		got, err := s.EFIOnlyBoot(context.Background(), "vdc")
+		if err != nil || got != want {
+			t.Errorf("%q: got %v, %v", out, got, err)
+		}
+		if !strings.Contains(r.last(), "DEVS='/dev/vdc'") || !strings.Contains(r.last(), "LAYOUT_ONLY='1'") {
+			t.Errorf("the disk or the layout-only flag was not passed:\n%s", r.last()[:200])
+		}
+	}
+	s, _ := newSession(func(string) (string, error) { return "", nil })
+	if _, err := s.EFIOnlyBoot(context.Background(), "vdc; rm"); err == nil {
+		t.Error("an unsafe device name was accepted")
 	}
 }

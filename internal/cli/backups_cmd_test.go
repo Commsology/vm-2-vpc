@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/engine"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vbr"
+	"github.com/neil1taylor/vm-2-vpc/internal/engine"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vbr"
 )
 
 const secretVBR = "s3cr3t-vbr-password"
@@ -252,5 +252,12 @@ func TestPlanFirmwareIsForAVeeamPlanAndIsCheckedAgainstTheProfile(t *testing.T) 
 	h = newHarness(t)
 	if code, out := h.run("plan", "--vm", "app01", "--subnet", "sn-1", "--firmware", "efi"); code != 2 || !strings.Contains(out, "plan-firmware-veeam-only") {
 		t.Fatalf("firmware on a vSphere plan: exit %d: %s", code, out)
+	}
+}
+
+func TestPlanGuestFamilyIsForAVeeamPlanOnly(t *testing.T) {
+	h := newHarness(t)
+	if code, out := h.run("plan", "--vm", "app01", "--subnet", "sn-1", "--guest-family", "linux"); code != 2 || !strings.Contains(out, "plan-guest-family-veeam-only") {
+		t.Fatalf("guest family on a vSphere plan: exit %d: %s", code, out)
 	}
 }

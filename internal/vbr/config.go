@@ -3,8 +3,8 @@ package vbr
 import (
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/settings"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/settings"
 )
 
 // ConfigFromEnv reads the VBR settings through getenv. set is false when none of the five variables has a

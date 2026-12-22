@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/api"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/runner"
+	"github.com/neil1taylor/vm-2-vpc/internal/api"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/runner"
 )
 
 const batchYAML = "mapping: lab\nmode: warm\nvms:\n  - vm: app01\n  - vm: db01\n    wave: 2\n    mode: cold\n"

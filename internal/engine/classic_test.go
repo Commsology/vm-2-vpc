@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classic"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classiccopy"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/rescue"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/classic"
+	"github.com/neil1taylor/vm-2-vpc/internal/classiccopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/rescue"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 const clTestPassword = "classic-root-password-marker-7"
@@ -42,14 +42,21 @@ type fakeClassicAPI struct {
 	softAt        int
 	inRescue      bool
 	errs          map[string]error
-	password      string
-	calls         []string
+	// recent is, for a call name, how many more times Classic refuses it with HTTP 500 because a remote management command was
+	// issued a moment ago (#902)
+	recent   map[string]int
+	password string
+	calls    []string
 }
 
 func (f *fakeClassicAPI) call(name string) error {
 	f.mu.Lock()
 	f.calls = append(f.calls, name)
 	err := f.errs[name]
+	if f.recent[name] > 0 {
+		f.recent[name]--
+		err = errors.New("HTTP 500 for " + name + ": Cannot issue command at this time. A Remote management command has recently been issued for server")
+	}
 	f.mu.Unlock()
 	if lerr := f.w.log(name); lerr != nil {
 		return lerr
@@ -173,6 +180,28 @@ type fakeClassicWorker struct {
 	detaches     int
 	onStart      func()
 	dialed       []string
+	// layout is the boot layout of the copied boot disk, "gpt-bios" when empty; layoutErr is the error of reading it
+	layout    string
+	layoutErr error
+	// efiOnly is the answer of the read that finds the EFI system partition by the guest's file system table (#924)
+	efiOnly bool
+}
+
+func (f *fakeClassicWorker) EFIOnlyBoot(ctx context.Context, dev string) (bool, error) {
+	return f.efiOnly, f.w.log("EFIOnlyBoot:" + dev)
+}
+
+func (f *fakeClassicWorker) BootLayout(ctx context.Context, dev string) (string, error) {
+	if err := f.w.log("BootLayout:" + dev); err != nil {
+		return "", err
+	}
+	if f.layoutErr != nil {
+		return "", f.layoutErr
+	}
+	if f.layout == "" {
+		return "gpt-bios", nil
+	}
+	return f.layout, nil
 }
 
 func (f *fakeClassicWorker) DialThrough(ctx context.Context, addr string) (net.Conn, error) {
@@ -599,6 +628,31 @@ func TestClassicMoveLogShowsTheListsEvenWhenTheFetchFails(t *testing.T) {
 	}
 	if !c.logged("disk device-0: xfs partition") || !c.logged("disk device-2: ext4 partition") || c.logged("wrote ") {
 		t.Errorf("the move log:\n%s", strings.Join(c.logs, "\n"))
+	}
+}
+
+// A server that sat in a rescue system from an earlier move answers the login before Classic stops it for the new rescue call
+// (11 December 2026, move ffd2b960): the login passed in 28 s, though the rescue system takes about 3.5 minutes to start, and
+// the server was halted while the drives were being attached. The check made before each try must not pass while Classic's
+// rescue transaction is still working on the server.
+func TestClassicLoginCheckWaitsForTheRescueTransactionToEnd(t *testing.T) {
+	c := newClassicWorld(t)
+	if _, err := c.move(t, clTestPlan()); err != nil || len(c.logins) != 1 {
+		t.Fatalf("move: %v", err)
+	}
+	verify := c.logins[0].Verify
+	c.api.mu.Lock()
+	c.api.server.PowerState = classic.PowerOn
+	c.api.busy = 1
+	c.api.mu.Unlock()
+	if verify(context.Background()) == nil {
+		t.Fatal("the check passes while Classic's transaction is working on the server")
+	}
+	if !c.logged("the root password was not sent") || !c.logged("transaction") {
+		t.Errorf("the refused try is not in the move log:\n%s", strings.Join(c.logs, "\n"))
+	}
+	if err := verify(context.Background()); err != nil {
+		t.Fatalf("the check still fails after the transaction ended: %v", err)
 	}
 }
 
@@ -1055,5 +1109,133 @@ func TestClassicMoveSaysWhichVolumesHadWhatLayAfterTheirDiskCleared(t *testing.T
 	}
 	if cleared != 3 {
 		t.Fatalf("want a note for each of the 3 disks, got %d: %v", cleared, rec.Notes)
+	}
+}
+
+// Classic refuses a power command with HTTP 500 for a while after a remote management command, such as the end of a rescue
+// (P-824, 6 and 15 minutes after). The stop waits and asks again (#902).
+func TestClassicPowerOffRefusedAsRecentlyIssuedIsAskedAgain(t *testing.T) {
+	c := newClassicWorld(t)
+	c.e.d.Timeouts.PowerRetry = time.Second
+	p := clTestPlan()
+	p.Kind = plan.SourceClassicBM
+	c.api.server.Kind = classic.BareMetal
+	c.api.recent = map[string]int{"ClassicPowerOff": 2}
+	if _, err := c.move(t, p); err != nil {
+		t.Fatal(err)
+	}
+	// three asks before rescue (two refused, one done) and one after the move
+	if c.exact("ClassicPowerOff") != 4 || c.count("ClassicStartRescue") != 1 {
+		t.Fatalf("%v", c.calls)
+	}
+}
+
+func TestClassicRescueRefusedAsRecentlyIssuedIsAskedAgain(t *testing.T) {
+	c := newClassicWorld(t)
+	c.e.d.Timeouts.PowerRetry = time.Second
+	c.api.recent = map[string]int{"ClassicStartRescue": 2}
+	if _, err := c.move(t, clTestPlan()); err != nil {
+		t.Fatal(err)
+	}
+	if c.count("ClassicStartRescue") != 3 {
+		t.Fatalf("%v", c.calls)
+	}
+}
+
+func TestClassicPowerOffRefusedAsRecentlyIssuedFailsAfterTheLimitWithAPlainMessage(t *testing.T) {
+	c := newClassicWorld(t)
+	c.e.d.Timeouts.PowerRetry = 30 * time.Millisecond
+	p := clTestPlan()
+	p.Kind = plan.SourceClassicBM
+	c.api.server.Kind = classic.BareMetal
+	c.api.recent = map[string]int{"ClassicPowerOff": 1 << 30}
+	rec, err := c.move(t, p)
+	if help.CodeOf(err) != "classic-power-busy" {
+		t.Fatalf("err %v, outcome %+v", err, rec.Outcome)
+	}
+	if c.count("ClassicPowerOff") < 2 || c.count("ClassicStartRescue") != 0 {
+		t.Fatalf("%v", c.calls)
+	}
+}
+
+func TestClassicPowerOffRefusedForAnotherReasonIsNotAskedAgain(t *testing.T) {
+	c := newClassicWorld(t)
+	c.e.d.Timeouts.PowerRetry = time.Second
+	p := clTestPlan()
+	p.Kind = plan.SourceClassicBM
+	c.api.server.Kind = classic.BareMetal
+	c.api.errs["ClassicPowerOff"] = errors.New("HTTP 500 for powerOff: something else")
+	if _, err := c.move(t, p); err == nil || c.count("ClassicPowerOff") != 1 {
+		t.Fatalf("err %v, %v", err, c.calls)
+	}
+}
+
+// A Classic server is planned as BIOS because the API does not report firmware (P-824). A guest with an EFI system partition and
+// no BIOS boot partition was copied onto a second-generation profile, made a server and never answered. The cause was inferred
+// from the change of profile alone, so the refusal says so (#903).
+func TestClassicEFIOnlyGuestOnASecondGenerationProfileIsRefusedBeforeTheServerIsMade(t *testing.T) {
+	c := newClassicWorld(t)
+	c.cw.layout = "gpt-efi"
+	p := clTestPlan()
+	p.Target.Profile = "bx2-2x8"
+	rec, err := c.move(t, p)
+	if help.CodeOf(err) != "classic-efi-on-gen2-profile" || !strings.Contains(err.Error(), "bx2-2x8") || !strings.Contains(err.Error(), "third-generation") {
+		t.Fatalf("err %v, outcome %+v", err, rec.Outcome)
+	}
+	if rec.Outcome.FailedStep != "6-fetch" || rec.Outcome.Status != store.StatusFellBack {
+		t.Fatalf("outcome %+v", rec.Outcome)
+	}
+	if c.count("CreateTarget") != 0 || c.count("StartInPlace") != 0 || c.api.rescuing() {
+		t.Fatalf("%v", c.calls)
+	}
+}
+
+// The partition types of a guest can be swapped, so the types read as a BIOS boot partition and an EFI partition (#924). The
+// layout read by type says gpt-bios-efi, and the read that finds the EFI partition from the file system table says UEFI only.
+func TestClassicGuestWithSwappedTypesIsRefusedOnASecondGenerationProfile(t *testing.T) {
+	c := newClassicWorld(t)
+	c.cw.layout = "gpt-bios-efi"
+	c.cw.efiOnly = true
+	p := clTestPlan()
+	p.Target.Profile = "bx2-2x8"
+	rec, err := c.move(t, p)
+	if help.CodeOf(err) != "classic-efi-on-gen2-profile" {
+		t.Fatalf("err %v, outcome %+v", err, rec.Outcome)
+	}
+	if c.count("CreateTarget") != 0 {
+		t.Fatalf("%v", c.calls)
+	}
+}
+
+func TestClassicGuestWithSwappedTypesMovesOnAThirdGenerationProfile(t *testing.T) {
+	c := newClassicWorld(t)
+	c.cw.layout = "gpt-bios-efi"
+	c.cw.efiOnly = true
+	p := clTestPlan()
+	p.Target.Profile = "bx3d-2x10"
+	if rec, err := c.move(t, p); err != nil || rec.Outcome.Status != store.StatusSucceeded {
+		t.Fatalf("err %v, outcome %+v", err, rec.Outcome)
+	}
+}
+
+func TestClassicEFIOnlyGuestOnAThirdGenerationProfileMoves(t *testing.T) {
+	c := newClassicWorld(t)
+	c.cw.layout = "gpt-efi"
+	p := clTestPlan()
+	p.Target.Profile = "bx3d-2x10"
+	if rec, err := c.move(t, p); err != nil || rec.Outcome.Status != store.StatusSucceeded {
+		t.Fatalf("err %v, outcome %+v", err, rec.Outcome)
+	}
+}
+
+func TestClassicGuestWithABIOSBootPartitionOnASecondGenerationProfileMoves(t *testing.T) {
+	for _, layout := range []string{"gpt-bios", "gpt-bios-efi", "mbr"} {
+		c := newClassicWorld(t)
+		c.cw.layout = layout
+		p := clTestPlan()
+		p.Target.Profile = "bx2-2x8"
+		if rec, err := c.move(t, p); err != nil || rec.Outcome.Status != store.StatusSucceeded {
+			t.Fatalf("%s: err %v, outcome %+v", layout, err, rec.Outcome)
+		}
 	}
 }

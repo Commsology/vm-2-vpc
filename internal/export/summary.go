@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 func utc(t time.Time) string {
@@ -34,6 +34,8 @@ func SummaryAt(rec store.Record, now time.Time) string {
 	switch k := rec.Plan.SourceKind(); {
 	case k == plan.SourceOVA && rec.Plan.OVA != nil:
 		line("Source:     OVA file %s (%s)", rec.Plan.Redacted().OVA.URL, whose)
+	case k == plan.SourceImage && rec.Plan.Image != nil:
+		line("Source:     Disk image %s, %s (%s)", rec.Plan.Redacted().Image.URL, rec.Plan.Image.Format, whose)
 	case k == plan.SourceVeeam && rec.Plan.Backup != nil:
 		line("Source:     Veeam machine %s, restore point %s (%s)", rec.Plan.Backup.Machine, rec.Plan.Backup.RestorePoint.ID, whose)
 	case k == plan.SourceHyperV && rec.Plan.HyperV != nil:

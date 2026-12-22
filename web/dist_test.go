@@ -1,4 +1,4 @@
-// Copied from veeam-vpc-restore@14e0e58 web/dist_test.go; changed: the page title is vSphere to VPC.
+// Copied from veeam-vpc-restore@14e0e58 web/dist_test.go; changed: the page title is VM to VPC.
 
 package web
 
@@ -14,7 +14,7 @@ func TestBuiltPageIsEmbedded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("web/dist/index.html is not embedded: %v (run npm run build in web/)", err)
 	}
-	if !strings.Contains(string(b), "<title>vSphere to VPC</title>") {
+	if !strings.Contains(string(b), "<title>VM to VPC</title>") {
 		t.Fatalf("index.html is not the page: %s", b)
 	}
 }

@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // DefaultKeysURL is where IAM publishes the keys its tokens are signed with.

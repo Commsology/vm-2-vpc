@@ -6,9 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // A Linux move with no NewKey set must make its per-move key itself (#46).
@@ -84,6 +85,40 @@ func TestStepOneRefusesAVolumeBelowTheProfileMinimum(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("message %q lacks %q", err.Error(), want)
 		}
+	}
+	if w.count("CreateKey")+w.count("CreateWorker") != 0 {
+		t.Fatalf("nothing may be created: %v", w.calls)
+	}
+}
+
+// A data disk above the profile's maximum is refused in step 1, from the limits the VPC API gives, before anything is
+// created; it used to fail at volume creation, after the worker was built (#823).
+func TestStepOneRefusesADataDiskAboveTheProfileMaximum(t *testing.T) {
+	w, e := newWorld(t)
+	p := testPlan()
+	p.Disks[1].CapacityGB = 20000
+	rec, err := e.Move(context.Background(), p, Options{})
+	if err == nil || help.CodeOf(err) != "plan-data-over-profile-maximum" || rec.Outcome.FailedStep != stepPlan {
+		t.Fatalf("err %v outcome %+v", err, rec.Outcome)
+	}
+	for _, want := range []string{"data", "20000 GB", "16000 GB", "general-purpose"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("message %q lacks %q", err.Error(), want)
+		}
+	}
+	if w.count("CreateKey")+w.count("CreateWorker") != 0 {
+		t.Fatalf("nothing may be created: %v", w.calls)
+	}
+}
+
+func TestStepOneSaysWhenTheAccountCannotUseSDP(t *testing.T) {
+	w, e := newWorld(t)
+	w.vpc.volumeProfiles = []vpc.VolumeLimits{{Name: "general-purpose", BootMinGB: 10, BootMaxGB: 250, DataMinGB: 10, DataMaxGB: 16000}}
+	p := testPlan()
+	p.Disks[0].CapacityGB, p.Disks[0].VolumeProfile = 300, "sdp"
+	rec, err := e.Move(context.Background(), p, Options{})
+	if err == nil || help.CodeOf(err) != "plan-sdp-not-available" || rec.Outcome.FailedStep != stepPlan {
+		t.Fatalf("err %v outcome %+v", err, rec.Outcome)
 	}
 	if w.count("CreateKey")+w.count("CreateWorker") != 0 {
 		t.Fatalf("nothing may be created: %v", w.calls)

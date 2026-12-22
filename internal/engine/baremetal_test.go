@@ -12,19 +12,20 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc/nfctest"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vsphere"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc/nfctest"
+	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/reader"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/reader"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 func ledgerState(rec store.Record, typ, name string) string {
@@ -1017,5 +1018,63 @@ func TestBareMetalConversionWithTheServerUpIsNotCutShort(t *testing.T) {
 	}
 	if w.count("StartInPlace") != 1 {
 		t.Fatalf("conversion ran %d times", w.count("StartInPlace"))
+	}
+}
+
+// #750: a server lost during the copy is noticed within 90 seconds, from the loss to the move's own reaction, however long
+// the copy's own reads hang. The worker's drive has no request timeout, so the reader never fails here; only the check
+// of the server ends the copy. The clock is a fake one: each wait advances it, and a look at a lost server costs its
+// 20 second connect time.
+func TestBareMetalServerLostDuringTheCopyIsNoticedWithin90Seconds(t *testing.T) {
+	w, e := newBMWorld(t)
+	clk := newClock()
+	e.d.Now, e.d.LossAfter = clk.Now, clk.After
+	// a reader that hangs is not seen as dead before the check has ended the copy
+	e.d.Timeouts.Unreachable = 3 * time.Second
+	var lostAt time.Time
+	w.bw.readerHang = func() bool { return w.count("ReinitializeBareMetal") == 0 }
+	w.bw.onHang = func() { lostAt = clk.Now() }
+	w.bw.drivesFn = func() error {
+		if w.count("ReinitializeBareMetal") > 0 {
+			return nil
+		}
+		clk.Add(20 * time.Second)
+		return worker.ErrServerUnreachable
+	}
+	var mu sync.Mutex
+	var lines []string
+	rec, err := e.Move(context.Background(), bmTestPlan(), Options{Log: func(l string) {
+		mu.Lock()
+		lines = append(lines, l)
+		mu.Unlock()
+	}})
+	if err != nil {
+		t.Fatalf("%v (%+v)", err, rec.Outcome)
+	}
+	if len(w.bm.reinit) != 1 || rec.BareMetal == nil || !rec.BareMetal.RestartedDuringCopy {
+		t.Fatalf("reinit %v, record %+v", w.bm.reinit, rec.BareMetal)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	var line string
+	for _, l := range lines {
+		if strings.Contains(l, "server lost during the copy") {
+			line = l
+		}
+	}
+	if line == "" {
+		t.Fatalf("the move log has no line for the loss: %v", lines)
+	}
+	at, perr := time.Parse("2006-01-02T15:04:05Z", strings.Fields(line)[0])
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if took := at.Sub(lostAt.Truncate(time.Second)); took > 90*time.Second {
+		t.Fatalf("the loss was noticed after %v, want at most 90s: %s", took, line)
+	}
+	for _, want := range []string{"copy connection", "SSH", "VPC status"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("the log line lacks %q: %s", want, line)
+		}
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guesttrack"
+	"github.com/neil1taylor/vm-2-vpc/internal/guesttrack"
 )
 
 // fakeSession is the ETW session as the system keeps it: it runs on after the agent stops. Events it records are held in

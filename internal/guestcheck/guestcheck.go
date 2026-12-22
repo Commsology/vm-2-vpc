@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcutover"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guesttrack"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcutover"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guesttrack"
 )
 
 // HungTaskPanicPath is the kernel setting that reboots the system when a task is stuck longer than the hung-task time limit.
@@ -20,9 +20,9 @@ const HungTaskPanicPath = "/proc/sys/kernel/hung_task_panic"
 // nothing writes to them while the server runs, and every UEFI guest has one.
 var bootFAT = []string{"/boot", "/boot/efi", "/efi"}
 
-// Read gathers the facts. readFile reads a file of the running system and mountinfo is /proc/self/mountinfo; both are
-// parameters so a test can give a system.
-func Read(readFile func(string) ([]byte, error), mountinfo io.Reader) guestlink.SystemFacts {
+// Read gathers the facts. readFile reads a file of the running system, mountinfo is /proc/self/mountinfo and lookPath finds a
+// program on the system's path (exec.LookPath on the real one); all three are parameters so a test can give a system.
+func Read(readFile func(string) ([]byte, error), mountinfo io.Reader, lookPath func(string) (string, error)) guestlink.SystemFacts {
 	release, _ := readFile(guesttrack.KernelReleasePath)
 	lockdown, _ := readFile(guesttrack.LockdownPath)
 	panicSetting, _ := readFile(HungTaskPanicPath)
@@ -30,6 +30,9 @@ func Read(readFile func(string) ([]byte, error), mountinfo io.Reader) guestlink.
 		Kernel:        strings.TrimSpace(string(release)),
 		NoTracker:     guesttrack.SelectMode(string(release), string(lockdown)).Warning,
 		HungTaskPanic: strings.TrimSpace(string(panicSetting)) == "1",
+	}
+	if _, err := lookPath("nft"); err != nil {
+		f.NoNft = true
 	}
 	_, skipped := guestcutover.SelectMounts(mountinfo)
 	for _, s := range skipped {

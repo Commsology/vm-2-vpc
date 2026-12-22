@@ -5,7 +5,7 @@ package vpc
 import (
 	"net/netip"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // ReservedIP is an address VPC already holds in a subnet. Holder says what it is bound to, in plain words, and is

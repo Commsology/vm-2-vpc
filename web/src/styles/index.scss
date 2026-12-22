@@ -353,6 +353,13 @@ $v2v-nav-width: 16rem;
   margin-block-end: $spacing-07;
 }
 
+.v2v-parked-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-03;
+  margin-block-end: $spacing-05;
+}
+
 .v2v-summary-panel {
   position: sticky;
   inset-block-start: calc(#{$v2v-header-height} + #{$spacing-05});
@@ -481,6 +488,29 @@ $v2v-nav-width: 16rem;
 .v2v-buttons {
   display: flex;
   gap: $spacing-05;
+}
+
+// The source options: a wrapping grid of equal columns, so every name is fully visible and aligned.
+.v2v-source-group fieldset {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: $spacing-03 $spacing-05;
+  align-items: start;
+
+  > legend {
+    grid-column: 1 / -1;
+  }
+
+  .cds--radio-button__wrapper {
+    margin: 0;
+    min-width: 0;
+  }
+
+  .cds--radio-button__label {
+    align-items: flex-start;
+    overflow-wrap: anywhere;
+  }
 }
 
 .v2v-log {
@@ -654,5 +684,37 @@ $v2v-nav-width: 16rem;
   .v2v-table-scroll .cds--text-input-wrapper,
   .v2v-table-scroll .cds--select {
     max-inline-size: none;
+  }
+}
+
+// The Classic server list of Plan a move: every column fits beside the Summary panel at 1280 px and wider, each
+// row two lines at most. The name breaks anywhere, the short cells never wrap.
+.v2v-classic-table {
+  inline-size: 100%;
+  table-layout: auto;
+
+  td,
+  th {
+    padding-inline: $spacing-03;
+  }
+
+  .v2v-classic-name,
+  .v2v-classic-id,
+  .v2v-classic-address {
+    display: block;
+  }
+
+  .v2v-classic-name {
+    overflow-wrap: anywhere;
+  }
+
+  .v2v-classic-id {
+    color: $text-secondary;
+  }
+
+  td:nth-child(3),
+  td:nth-child(5),
+  td:nth-child(6) {
+    white-space: nowrap;
   }
 }

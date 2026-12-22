@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // The fake answers a bad login with 401 and echoes the posted form back in the body, as a careless server may.

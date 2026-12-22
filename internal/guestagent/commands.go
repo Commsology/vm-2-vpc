@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcompare"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcopy"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcompare"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
 )
 
 // progressEvery is the shortest wait between two progress reports of a first copy.
@@ -61,8 +61,15 @@ func (a *Agent) firstCopy(ctx context.Context, cmd guestlink.Command, send func(
 	if err != nil {
 		return guestlink.Report{}, err
 	}
-	if err := guestcopy.FirstCopy(ctx, st.sender, raw, cmd.Planned, a.cfg.Mapper); err != nil {
+	read := guestcopy.NewRecorder(a.announced("first copy"))
+	if err := guestcopy.FirstCopy(ctx, st.sender, raw, cmd.Planned, read); err != nil {
 		return guestlink.Report{}, err
+	}
+	st.readThrough = make([][]guestcopy.Extent, len(st.disks))
+	for i, d := range st.disks {
+		if used, err := guestcopy.UsedExtents(d.Size, d.Parts, read.Replay()); err == nil {
+			st.readThrough[i] = used
+		}
 	}
 	st.final.Seq = 1
 	cmu.Lock()
@@ -76,13 +83,18 @@ func (a *Agent) firstCopy(ctx context.Context, cmd guestlink.Command, send func(
 	return rep, nil
 }
 
-// pass sends what changed since the last confirmed pass (spec 7.1 step 1).
+// pass sends what changed since the last confirmed pass (spec 7.1 step 1). On an agent that started with a new tracker after the
+// first copy it sends nothing and says so, because the tracker cannot say what changed while the server was down (D461).
 func (a *Agent) pass(ctx context.Context, cmd guestlink.Command) (guestlink.Report, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	st, err := a.ensure(ctx, cmd.Planned, false)
 	if err != nil {
 		return guestlink.Report{}, err
+	}
+	if st.trackerLost {
+		st.trackerLost = false
+		return guestlink.Report{Pass: st.final.Seq, TrackerLost: true}, nil
 	}
 	return a.runPass(ctx, st)
 }
@@ -118,7 +130,8 @@ func (a *Agent) addDirty(st *state, rep *guestlink.Report) {
 // tracker (D33, D254): a block that differs, lies in a written region and was never marked means the tracker missed a write,
 // and that disk is marked untrusted, so every later pass on it is a compare. The written regions are the blocks in use of the
 // mounted filesystems and everything outside them, which a first copy reads too (D272). A disk already untrusted, and a system
-// with no tracker, have nothing left to check.
+// with no tracker, have nothing left to check. A resync compare (cmd.Resync, the first one after a lost worker was replaced)
+// checks nothing either: what differs there is what the lost worker had not received, not a write the tracker missed (#883).
 func (a *Agent) compare(ctx context.Context, cmd guestlink.Command) (guestlink.Report, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -133,23 +146,44 @@ func (a *Agent) compare(ctx context.Context, cmd guestlink.Command) (guestlink.R
 		var check *selfCheck
 		// A compare reads and sends the regions a first copy reads: the free space of a filesystem holds what deleted files left,
 		// which the first copy sent as zeros and nothing reads (#644). Regions that cannot be listed leave the whole disk.
-		written, werr := guestcopy.UsedExtents(d.Size, d.Parts, a.cfg.Mapper)
+		written, werr := guestcopy.UsedExtents(d.Size, d.Parts, a.announced("compare"))
 		if werr == nil {
 			opt.Only = written
 		}
-		if st.tracker != nil && !st.untrusted[uint8(i)] {
+		if st.tracker != nil && !st.untrusted[uint8(i)] && !cmd.Resync {
 			if werr != nil {
 				return guestlink.Report{}, fmt.Errorf("disk %s: the regions written could not be listed: %w", d.Name, werr)
 			}
 			check = &selfCheck{st: st}
 			opt.Tracker, opt.Written = check, written
+			// Space the file system gave out since the disk was last read whole can differ from the copy with no write to mark: it
+			// reads as zeros through the file and holds old bytes on the disk (fallocate, #941). It is compared and sent, but a
+			// difference there is not a missed write.
+			if i < len(st.readThrough) && st.readThrough[i] != nil {
+				opt.Written = guestcopy.Intersect(written, st.readThrough[i])
+			}
 		}
 		res, err := guestcompare.Compare(ctx, st.sender, st.srcs[i], d.Size, uint8(i), opt)
 		if err != nil {
 			return guestlink.Report{}, err
 		}
+		if res.Unchecked > 0 {
+			a.logf("disk %s: %d blocks in space given out since the disk was last read whole differed and were sent; the tracker is not blamed for them, because space given out and never written differs without a write (#941)", d.Name, res.Unchecked)
+		}
+		if werr == nil {
+			for len(st.readThrough) < len(st.disks) {
+				st.readThrough = append(st.readThrough, nil)
+			}
+			st.readThrough[i] = written
+		}
 		if check != nil && check.err != nil {
 			return guestlink.Report{}, fmt.Errorf("disk %s: the tracker could not be read: %w", d.Name, check.err)
+		}
+		if res.TrackerErr != nil {
+			return guestlink.Report{}, fmt.Errorf("disk %s: the tracker could not catch up with the writes: %w", d.Name, res.TrackerErr)
+		}
+		if res.CaughtUp > 0 {
+			a.logf("disk %s: %d blocks differed before the tracker had been told of the writes (their events were on the way) and were marked once it caught up; %d are still unmarked", d.Name, res.CaughtUp, res.UnmarkedCount)
 		}
 		if res.Untrusted {
 			a.logf("disk %s: %d blocks differed that the tracker never marked, first %v: every pass on it is now a compare", d.Name, res.UnmarkedCount, res.Unmarked)
@@ -164,6 +198,7 @@ func (a *Agent) compare(ctx context.Context, cmd guestlink.Command) (guestlink.R
 	if err := st.sender.Deliver(ctx, nil); err != nil {
 		return guestlink.Report{}, err
 	}
+	st.trackerLost = false // every disk was compared, so what the new tracker never marked was found
 	rep.Took = a.now().Sub(start)
 	a.addDirty(st, &rep)
 	return rep, nil
@@ -185,6 +220,15 @@ func (c *selfCheck) Marked(disk uint8, block uint64) bool {
 		return true
 	}
 	return ok
+}
+
+// CatchUp asks a tracker that learns of writes late (the Windows one) to read the events of the writes that have completed.
+// A tracker that marks at once, as the kernel's programs do on Linux, has nothing to catch up on.
+func (c *selfCheck) CatchUp() error {
+	if cu, ok := c.st.tracker.(interface{ CatchUp() error }); ok {
+		return cu.CatchUp()
+	}
+	return nil
 }
 
 func (c *selfCheck) MarkUntrusted(disk uint8) {

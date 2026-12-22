@@ -63,8 +63,9 @@ func TestNetplanSetMACRemoved(t *testing.T) {
 	// Under match, macaddress is a selector and a card that is not carried is left alone.
 	body = "network:\n  version: 2\n  ethernets:\n    e1:\n      match:\n        macaddress: " + macB + "\n      dhcp4: true\n"
 	r = Rewrite(netplanGuest(false, body), Input{OldMACs: []string{macA, macB}, Carried: macA})
-	if len(r.Write) != 0 {
-		t.Fatalf("%+v", r.Write)
+	// Nothing ties the new card to a definition, so the driver-matched one is added (issue 724); the MAC selector stays.
+	if got := string(mustFind(t, r.Write, np).Data); !strings.Contains(got, macB) {
+		t.Fatalf("%s", got)
 	}
 }
 

@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
 )
 
 // noAnswer is a login that got no answer within limit while the caller was still waiting (source-login-no-answer).

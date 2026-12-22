@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classic"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/classic"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 func TestTheAgentsFactsAreAskedForAfterItConnectsAndBeforeTheFirstCopy(t *testing.T) {
@@ -80,5 +80,17 @@ func TestAnAgentThatReportsNoFactsDoesNotStopTheMove(t *testing.T) {
 	a.switchoverAfter(t, 1)
 	if rec, err := a.run(t, agentPlan()); err != nil || rec.Outcome.Status != store.StatusSucceeded {
 		t.Fatalf("move: %v %+v", err, rec.Outcome)
+	}
+}
+
+func TestAVolumeWithBitLockerDataEndsTheMoveBeforeAnyByteIsCopied(t *testing.T) {
+	a := newAgentWorld(t)
+	a.aw.system = &guestlink.SystemFacts{BitLocker: []guestlink.BitLockerVolume{{Letter: "E:", State: guestlink.BitLockerSuspended}}}
+	rec, err := a.run(t, agentPlan())
+	if help.CodeOf(err) != "agent-bitlocker-suspended" || !strings.Contains(err.Error(), "E:") || rec.Outcome.FailedStep != "6-agent-first-copy" {
+		t.Fatalf("%v %+v", err, rec.Outcome)
+	}
+	if a.count("AgentStart:first-copy") != 0 || a.count("ClassicPower") != 0 {
+		t.Fatalf("calls %v", a.calls)
 	}
 }

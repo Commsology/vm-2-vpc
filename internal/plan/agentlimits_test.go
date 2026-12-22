@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 func messageCodes(ms []help.Message) []string {
@@ -94,6 +94,11 @@ func TestTheAgentsFactsDecideTheWarningsAndRefusals(t *testing.T) {
 			off := false
 			p.Agent = &AgentSettings{FinalPassSeconds: 60, StreamIntervalSeconds: 10, WatchdogMinutes: 5, Quiesce: &off}
 		}, guestlink.SystemFacts{Kernel: "6.8.0", HungTaskPanic: true, Unfreezable: []guestlink.Unfreezable{{Path: "/data", FSType: "zfs"}}}, nil, nil},
+		"no nft, fence on": {nil, guestlink.SystemFacts{Kernel: "5.14.0", NoNft: true}, []string{"agent-no-nft"}, nil},
+		"no nft, fence off": {func(p *Plan) {
+			off := false
+			p.Agent = &AgentSettings{FinalPassSeconds: 60, StreamIntervalSeconds: 10, WatchdogMinutes: 5, Fence: &off}
+		}, guestlink.SystemFacts{Kernel: "5.14.0", NoNft: true}, nil, nil},
 		"hook does not excuse the panic": {hook, guestlink.SystemFacts{Kernel: "6.8.0", HungTaskPanic: true}, []string{"agent-freeze-panic"}, nil},
 	} {
 		p := goodAgentPlan(SourceClassicVSI)
@@ -121,6 +126,58 @@ func TestTheRefusalsNameWhatToChange(t *testing.T) {
 	for _, want := range []string{"/data", "zfs", "/srv", "preCutoverHook", "kernel.hung_task_panic", "sysctl"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the refusals do not say %q: %s", want, text)
+		}
+	}
+}
+
+func TestAVolumeWithBitLockerDataRefusesThePlanWhateverTheQuiesceSetting(t *testing.T) {
+	off := false
+	for name, tc := range map[string]struct {
+		facts guestlink.SystemFacts
+		want  string
+	}{
+		"on":         {guestlink.SystemFacts{BitLocker: []guestlink.BitLockerVolume{{Letter: "C:", State: guestlink.BitLockerOn}}}, "agent-bitlocker-on"},
+		"suspended":  {guestlink.SystemFacts{BitLocker: []guestlink.BitLockerVolume{{Letter: "E:", State: guestlink.BitLockerSuspended}}}, "agent-bitlocker-suspended"},
+		"unreadable": {guestlink.SystemFacts{BitLockerUnreadable: true}, "agent-bitlocker-unreadable"},
+	} {
+		for _, quiesce := range []bool{true, false} {
+			p := goodAgentPlan(SourceClassicVSI)
+			p.Agent = &AgentSettings{FinalPassSeconds: 60, StreamIntervalSeconds: 10, WatchdogMinutes: 5}
+			if !quiesce {
+				p.Agent.Quiesce = &off
+			}
+			errs, _ := p.CheckAgentSystem(tc.facts)
+			if got := codes(errs); strings.Join(got, ",") != tc.want {
+				t.Errorf("%s, quiesce %v: refusals %v, want %s", name, quiesce, got, tc.want)
+			}
+		}
+	}
+}
+
+func TestAVolumeWithTooLittleFreeSpaceForShadowCopiesRefusesThePlanWhateverTheQuiesceSetting(t *testing.T) {
+	off := false
+	facts := guestlink.SystemFacts{Volumes: []guestlink.VolumeSpace{{Letter: "C:", SizeBytes: 60 << 30, FreeBytes: 1 << 30}}}
+	for _, quiesce := range []bool{true, false} {
+		p := goodAgentPlan(SourceClassicVSI)
+		p.Agent = &AgentSettings{FinalPassSeconds: 60, StreamIntervalSeconds: 10, WatchdogMinutes: 5}
+		if !quiesce {
+			p.Agent.Quiesce = &off
+		}
+		errs, _ := p.CheckAgentSystem(facts)
+		if got := codes(errs); strings.Join(got, ",") != "agent-vss-space" {
+			t.Errorf("quiesce %v: refusals %v, want agent-vss-space", quiesce, got)
+		}
+	}
+}
+
+func TestTheNoNftRefusalNamesTheTwoWaysOut(t *testing.T) {
+	errs, _ := goodAgentPlan(SourceClassicVSI).CheckAgentSystem(guestlink.SystemFacts{Kernel: "5.14.0", NoNft: true})
+	if len(errs) != 1 {
+		t.Fatalf("%v", errs)
+	}
+	for _, want := range []string{"nftables", "agent.fence"} {
+		if !strings.Contains(errs[0].Error(), want) {
+			t.Errorf("the refusal does not say %q: %v", want, errs[0])
 		}
 	}
 }

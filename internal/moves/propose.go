@@ -2,21 +2,22 @@ package moves
 
 import (
 	"context"
+	"github.com/neil1taylor/vm-2-vpc/internal/kvm"
 	"os"
 	"regexp"
 	"sort"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vsphere"
+	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestos"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/hook"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/mapping"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/source"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestos"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/hook"
+	"github.com/neil1taylor/vm-2-vpc/internal/mapping"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/source"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // The defaults of a proposal: the region, and the profile and boot volume size of the worker.
@@ -46,6 +47,9 @@ type ProposeRequest struct {
 	// SecurityGroups are names or ids of security groups of the subnet's VPC; the plan gives them to the new server and
 	// to the worker.
 	SecurityGroups []string `json:"securityGroups"`
+	// WorkerSubnet, when set, is the name or id of the subnet the worker goes in; it must be in the zone of the target
+	// subnet. It beats V2V_WORKER_SUBNET.
+	WorkerSubnet string `json:"workerSubnet"`
 	// WorkerSecurityGroups, when set, are the worker's own security groups instead of SecurityGroups.
 	WorkerSecurityGroups []string `json:"workerSecurityGroups"`
 	// Source is plan.SourceVSphere (also when empty), plan.SourceVeeam, plan.SourceOVA, plan.SourceHyperV or plan.SourceOCPV. With veeam, VM is VBR's name for
@@ -54,6 +58,15 @@ type ProposeRequest struct {
 	// OVA is the https address of the OVA file of an ova plan. Its query string is a secret: it goes into the plan file
 	// and nowhere else.
 	OVA string `json:"ova"`
+	// Image is the https address of the disk image file of an image plan; its query string is a secret, as an OVA's is.
+	// ImageFormat is the format the request says it has (qcow2, vmdk, vhd, vhdx or raw), or "" to read it from the file.
+	Image       string `json:"image,omitempty"`
+	ImageFormat string `json:"imageFormat,omitempty"`
+	// KVMHost is user@host (or user@host:port) of the KVM or Proxmox host a libvirt or proxmox plan reads the guest from over
+	// SSH, which VM names; KVMConfig is the text the host prints instead (virsh dumpxml or qm config). A libvirt or proxmox
+	// plan takes one of them. Neither is kept in the plan.
+	KVMHost   string `json:"kvmHost,omitempty"`
+	KVMConfig string `json:"kvmConfig,omitempty"`
 	// SHA256 is the SHA-256 of the OVA file; the worker checks the download against it when it is set.
 	SHA256 string `json:"sha256"`
 	// Namespace, in an OpenShift Virtualization plan, is the namespace of the VM, which VM names.
@@ -68,6 +81,9 @@ type ProposeRequest struct {
 	RestorePoint string `json:"restorePoint"`
 	// BootDisk is a disk name, largest, or a 1-based position in the list the refusals print; empty leaves the choice to the plan.
 	BootDisk string `json:"bootDisk"`
+	// GuestFamily is linux or windows: what the reader says the backup holds, used only when VBR does not report
+	// linux or windows. Only a Veeam plan takes it.
+	GuestFamily string `json:"guestFamily"`
 	// MalwareReason is why a restore point VBR marks Suspicious or Infected may be moved.
 	MalwareReason string `json:"malwareReason"`
 	// Licence is ibm or keep; empty means ibm.
@@ -77,6 +93,10 @@ type ProposeRequest struct {
 	// AcceptNetworkStorageLeft says a Classic server's attached Block and File Storage stays in Classic
 	// (classic.acceptNetworkStorageLeft). Only a Classic plan takes it.
 	AcceptNetworkStorageLeft bool `json:"acceptNetworkStorageLeft"`
+	// ShrinkBootToGB is the size, in GB, of the boot volume that a cold Classic Linux move makes for a boot disk larger than its
+	// data needs; the move makes the disk's last ext4 file system smaller to fit it (target.shrinkBootToGB, spec 23). 0 keeps
+	// the disk's size. Only a Classic plan onto a virtual server takes it.
+	ShrinkBootToGB int `json:"shrinkBootToGB,omitempty"`
 	// Firmware is bios or efi: what a Veeam backup boots with, which VBR's REST API does not report. Empty means not known.
 	Firmware string `json:"firmware"`
 	// Mapping names a saved mapping; it fills the subnet, volume profiles, resource group and tags the request leaves empty.
@@ -102,15 +122,32 @@ type ProposeRequest struct {
 	// says the engineer accepts the wipe of a server this tool did not make. Both need TargetKind bare-metal.
 	ReuseServer string `json:"reuseServer,omitempty"`
 	ConfirmWipe bool   `json:"confirmWipe,omitempty"`
+	// BiosToUEFI is plan.BiosConvert to have the move add an EFI system partition and boot loader to a guest that boots by BIOS
+	// (a Classic server always does); empty leaves the plan at its default (refuse). Needs TargetKind bare-metal.
+	BiosToUEFI string `json:"biosToUefi,omitempty"`
+
+	// MachineAddress, MachineOS, MachineCores, MachineMemoryMB and MachineDisksGB describe the machine of a machine plan, which no
+	// API describes: the address its agent connects from, its operating system as the machine names it ("Ubuntu 22.04"), its
+	// size and its disks in the order the agent reports them, boot disk first (D370). Only a machine plan takes them.
+	MachineAddress  string `json:"machineAddress,omitempty"`
+	MachineOS       string `json:"machineOS,omitempty"`
+	MachineCores    int    `json:"machineCores,omitempty"`
+	MachineMemoryMB int    `json:"machineMemoryMB,omitempty"`
+	MachineDisksGB  []int  `json:"machineDisksGB,omitempty"`
 
 	// resolvedSource is the name of the source Propose resolved for the VM, the default's too; a mapping's per-source
 	// block is looked up by it. Empty when no source was resolved.
 	resolvedSource string
+	// kvmGuest is the guest a libvirt or proxmox request was read from; the request is then an image request.
+	kvmGuest *kvm.Guest
 }
 
 // Propose reads the VM from vCenter and the subnet from IBM Cloud and proposes a plan. A plan that would be refused
 // comes back as help.Refusals. The warnings are for the person who reads the plan.
 func (d Deps) Propose(ctx context.Context, req ProposeRequest) (plan.Plan, []help.Message, error) {
+	if kvm.IsKind(req.Source) {
+		return d.proposeKVM(ctx, req)
+	}
 	sd, src := d, (*sources.Source)(nil)
 	if k, ok := sources.KindOfPlan(req.Source); ok {
 		var err error
@@ -131,6 +168,9 @@ func (d Deps) Propose(ctx context.Context, req ProposeRequest) (plan.Plan, []hel
 	if src != nil && !src.Default {
 		p.SourceName = src.Name
 	}
+	if err := d.checkWorkerZone(ctx, p); err != nil {
+		return plan.Plan{}, nil, err
+	}
 	more, err := d.checkWorkerSSH(ctx, p)
 	if err != nil {
 		return plan.Plan{}, nil, err
@@ -142,7 +182,15 @@ func (d Deps) propose(ctx context.Context, req ProposeRequest) (plan.Plan, []hel
 	vm, subnet, ip, region, name, profile, stockImage, workerImage, workerProfile, sshKey := req.VM, req.Subnet, req.IP, req.Region, req.Name, req.Profile, req.StockImage, req.WorkerImage, req.WorkerProfile, req.SSHKey
 	workerBootGB, warm, tags := req.WorkerBootGB, req.Warm, req.Tags
 	workerImage, workerPrebuilt := d.prebuiltWorkerChoice(workerImage, req.WorkerPrebuilt)
-	if req.TargetKind != plan.TargetBareMetal && (req.NICDriver != "" || req.KeepFailedHours != nil || len(req.BareMetalDrives) > 0 || req.ReuseServer != "" || req.ConfirmWipe) {
+	if req.ShrinkBootToGB != 0 {
+		switch kind := (plan.Plan{Kind: req.Source}).SourceKind(); {
+		case kind != plan.SourceClassicVSI && kind != plan.SourceClassicBM:
+			return plan.Plan{}, nil, help.Refusals{help.New("plan-shrink-boot-classic-only", kind)}
+		case req.TargetKind == plan.TargetBareMetal:
+			return plan.Plan{}, nil, help.Refusals{help.New("plan-shrink-boot-bare-metal")}
+		}
+	}
+	if req.TargetKind != plan.TargetBareMetal && (req.NICDriver != "" || req.KeepFailedHours != nil || len(req.BareMetalDrives) > 0 || req.ReuseServer != "" || req.ConfirmWipe || req.BiosToUEFI != "") {
 		return plan.Plan{}, nil, help.Refusals{help.New("bm-block-on-vsi-target")}
 	}
 	if kind := (plan.Plan{Kind: req.Source}).SourceKind(); req.TargetKind == plan.TargetBareMetal && !plan.BareMetalSource(kind) {
@@ -151,7 +199,7 @@ func (d Deps) propose(ctx context.Context, req ProposeRequest) (plan.Plan, []hel
 	if workerPrebuilt && workerImage == "" {
 		return plan.Plan{}, nil, help.Refusals{help.FromError(help.Errorf("plan-worker-prebuilt-no-image"))}
 	}
-	if req.Source != plan.SourceOVA && (req.OVA != "" || req.SHA256 != "" || req.WorkerScratchGB != 0) {
+	if req.Source != plan.SourceOVA && (req.OVA != "" || ((req.SHA256 != "" || req.WorkerScratchGB != 0) && req.Source != plan.SourceImage)) {
 		option := "the OVA address"
 		if req.OVA == "" {
 			option = "the OVA checksum"
@@ -160,6 +208,23 @@ func (d Deps) propose(ctx context.Context, req ProposeRequest) (plan.Plan, []hel
 			}
 		}
 		return plan.Plan{}, nil, help.Refusals{help.FromError(help.Errorf("plan-ova-option-needs-ova", option))}
+	}
+	if req.Source != plan.SourceImage && (req.Image != "" || req.ImageFormat != "") {
+		option := "the image address"
+		if req.Image == "" {
+			option = "the image format"
+		}
+		return plan.Plan{}, nil, help.Refusals{help.FromError(help.Errorf("plan-image-option-needs-image", option))}
+	}
+	if req.kvmGuest == nil && (req.KVMHost != "" || req.KVMConfig != "") {
+		option := "the KVM host"
+		if req.KVMHost == "" {
+			option = "the KVM guest description"
+		}
+		return plan.Plan{}, nil, help.Refusals{help.FromError(help.Errorf("plan-kvm-option-needs-kvm", option))}
+	}
+	if req.Source != plan.SourceMachine && (req.MachineAddress != "" || req.MachineOS != "" || req.MachineCores != 0 || req.MachineMemoryMB != 0 || len(req.MachineDisksGB) > 0) {
+		return plan.Plan{}, nil, help.Refusals{help.FromError(help.Errorf("plan-machine-option-needs-machine"))}
 	}
 	if req.Source != plan.SourceOCPV && req.Namespace != "" {
 		return plan.Plan{}, nil, help.Refusals{help.FromError(help.Errorf("plan-ocpv-option-needs-ocpv", "the namespace option"))}
@@ -177,17 +242,24 @@ func (d Deps) propose(ctx context.Context, req ProposeRequest) (plan.Plan, []hel
 		return d.proposeVeeam(ctx, req)
 	case plan.SourceOVA:
 		return d.proposeOVA(ctx, req)
+	case plan.SourceImage:
+		return d.proposeImage(ctx, req)
 	case plan.SourceHyperV:
 		return d.proposeHyperV(ctx, req)
 	case plan.SourceOCPV:
 		return d.proposeOCPV(ctx, req)
 	case plan.SourceClassicVSI, plan.SourceClassicBM:
 		return d.proposeClassic(ctx, req)
+	case plan.SourceMachine:
+		return d.proposeMachine(ctx, req)
 	default:
 		return plan.Plan{}, nil, help.Refusals{help.FromError(help.Errorf("plan-source-unknown", req.Source))}
 	}
 	if req.Firmware != "" {
 		return plan.Plan{}, nil, help.Refusals{help.FromError(help.Errorf("plan-firmware-veeam-only"))}
+	}
+	if req.GuestFamily != "" {
+		return plan.Plan{}, nil, help.Refusals{help.FromError(help.Errorf("plan-guest-family-veeam-only"))}
 	}
 	if region == "" {
 		region = DefaultRegion
@@ -249,6 +321,7 @@ func (d Deps) propose(ctx context.Context, req ProposeRequest) (plan.Plan, []hel
 		Worker: plan.Worker{Profile: workerProfile, Image: workerImage, BootGB: workerBootGB, Prebuilt: workerPrebuilt}}
 	p.Guest.DiskKeys = append([]plan.DiskKey(nil), req.DiskKeys...)
 	p.Guest.BitLockerAfterMove = req.BitLockerAfterMove
+	p.Worker.Subnet = strings.TrimSpace(req.WorkerSubnet)
 	p.Target.SecurityGroups, p.Worker.SecurityGroups = copyList(req.SecurityGroups), workerGroups(req)
 	if warm {
 		w := plan.WarmSettings{}.WithDefaults()
@@ -274,7 +347,7 @@ func (d Deps) propose(ctx context.Context, req ProposeRequest) (plan.Plan, []hel
 		facts bareMetalFacts
 	)
 	if bareMetal {
-		p.Target.BareMetal = &plan.BareMetalTarget{NICDriver: req.NICDriver, KeepFailedHours: req.KeepFailedHours, ReuseServer: req.ReuseServer, ConfirmWipe: req.ConfirmWipe}
+		p.Target.BareMetal = &plan.BareMetalTarget{NICDriver: req.NICDriver, KeepFailedHours: req.KeepFailedHours, ReuseServer: req.ReuseServer, ConfirmWipe: req.ConfirmWipe, BiosToUEFI: req.BiosToUEFI}
 		if bm, err = bareMetalOf(cloud); err != nil {
 			return plan.Plan{}, nil, err
 		}
@@ -452,6 +525,9 @@ func (d Deps) CheckPlan(ctx context.Context, p plan.Plan) ([]help.Message, error
 	if err := refuseIfInvalid(p, addrs.CIDR, addrs); err != nil {
 		return nil, err
 	}
+	if err := checkKeptClassicAddressVPC(ctx, cloud, p); err != nil {
+		return nil, err
+	}
 	if errs := p.CheckHooks(hook.Dir(d.Store.Dir())); len(errs) > 0 {
 		var r help.Refusals
 		for _, e := range errs {
@@ -476,17 +552,45 @@ func (d Deps) CheckPlan(ctx context.Context, p plan.Plan) ([]help.Message, error
 			}
 		}
 	}
+	if err := checkVolumeProfiles(ctx, cloud, p); err != nil {
+		return nil, err
+	}
 	var bmWarns []help.Message
 	if p.Target.IsBareMetal() {
 		if bmWarns, err = d.checkBareMetalPlan(ctx, cloud, p); err != nil {
 			return nil, err
 		}
 	}
+	if err := d.checkWorkerZone(ctx, p); err != nil {
+		return nil, err
+	}
 	more, err := d.checkWorkerSSH(ctx, p)
 	if err != nil {
 		return nil, err
 	}
 	return append(append(p.Warnings(), bmWarns...), more...), nil
+}
+
+// checkVolumeProfiles refuses a plan with a volume the VPC would refuse (a disk above its profile's maximum, or a
+// profile the account cannot use) from the limits the VPC API gives, so it fails here and not at volume creation. A
+// client that cannot list the volume profiles is not checked.
+func checkVolumeProfiles(ctx context.Context, cloud VPC, p plan.Plan) error {
+	lister, ok := cloud.(vpc.VolumeProfileLister)
+	if !ok || p.Target.IsBareMetal() {
+		return nil
+	}
+	limits, err := lister.VolumeProfiles(ctx)
+	if err != nil {
+		return help.Errorf("volume-profile-check-failed", err)
+	}
+	var r help.Refusals
+	for _, e := range p.CheckVolumeProfiles(limits) {
+		r = append(r, help.FromError(e))
+	}
+	if len(r) > 0 {
+		return r
+	}
+	return nil
 }
 
 // checkBareMetalPlan is the cloud check of a bare metal plan that was proposed before, or written by hand.

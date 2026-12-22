@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
 )
 
 func writeSys(t *testing.T, root, rel, val string) {
@@ -113,6 +113,48 @@ func TestIsConfigDiskByLabelAndSize(t *testing.T) {
 	}
 }
 
+func TestIsConfigDiskTakesTheCloudInitDataDiskOfAVPCServer(t *testing.T) {
+	iso := make([]byte, 394<<10)
+	copy(iso[0x8001:], "CD001")
+	copy(iso[0x8028:], "cidata"+strings.Repeat(" ", 26))
+	ext := make([]byte, 1<<20)
+	ext[1080], ext[1081] = 0x53, 0xEF
+	copy(ext[1144:], "cidata")
+	cases := []struct {
+		name string
+		data []byte
+		size uint64
+		want bool
+	}{
+		{"iso9660 cidata of 394 KiB", iso, 403456, true},
+		{"vfat16 CIDATA", vfat16("CIDATA"), 64 << 20, true},
+		{"ext cidata", ext, 64 << 20, true},
+		{"big disk with that label", vfat16("CIDATA"), 65 << 20, false},
+	}
+	for _, c := range cases {
+		if got := IsConfigDisk(bytes.NewReader(c.data), c.size); got != c.want {
+			t.Errorf("%s: got %v", c.name, got)
+		}
+	}
+}
+
+func TestIsConfigDiskTakesASwapDiskTooSmallForAPlan(t *testing.T) {
+	swap := make([]byte, 44<<10)
+	copy(swap[4086:], "SWAPSPACE2")
+	if !IsConfigDisk(bytes.NewReader(swap), 44<<10) {
+		t.Error("a 44 KiB swap disk is not in the plan and must be left out")
+	}
+	if !IsConfigDisk(bytes.NewReader(swap), 1<<30-1) {
+		t.Error("a swap disk under 1 GiB cannot be listed in a plan and must be left out")
+	}
+	if IsConfigDisk(bytes.NewReader(swap), 1<<30) {
+		t.Error("a swap disk of 1 GiB can be planned and is kept")
+	}
+	if IsConfigDisk(bytes.NewReader(make([]byte, 44<<10)), 44<<10) {
+		t.Error("a blank small disk is kept")
+	}
+}
+
 func TestAssignMatchesDisksToThePlanBySizeAndSkipsTheConfigDisk(t *testing.T) {
 	disks := []Disk{{Name: "sda", Size: 100}, {Name: "sdb", Size: 50}, {Name: "sdc", Size: 100}}
 	got, err := Assign(disks, []uint64{50, 100, 100})
@@ -151,6 +193,22 @@ func TestAssignTakesABootDiskAFewKiBLargerThanClassicReports(t *testing.T) {
 	}
 	if _, err := Assign([]Disk{{Name: "sda", Size: 100 + 17<<20}}, []uint64{100}); err == nil {
 		t.Fatal("a disk 17 MiB larger is another disk")
+	}
+}
+
+func TestAssignTakesARAIDDiskSlightlyLargerThanClassicsRoundedSize(t *testing.T) {
+	// Classic reports the RAID 1 volume of a bare metal server as 4000000000000 bytes (decimal "4 TB"); the guest's disk is
+	// 4000225165312 bytes, 215 MiB more (P-535)
+	disks := []Disk{{Name: "sda", Size: 4000225165312, Parts: []Partition{{Mount: "/"}}}}
+	got, err := Assign(disks, []uint64{4000000000000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Name != "sda" {
+		t.Fatalf("got %s", got[0].Name)
+	}
+	if _, err := Assign([]Disk{{Name: "sda", Size: 4000000000000 + 1<<30}}, []uint64{4000000000000}); err == nil {
+		t.Fatal("a 4 TB disk 1 GiB larger is another disk")
 	}
 }
 

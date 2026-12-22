@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // bmVPC is the fake VPC with the bare metal calls a plan check makes: profiles, capacity per zone, images, the server
@@ -875,4 +875,17 @@ func TestBareMetalReuseRefusesAServerThatIsNotTheOneThePlanWasMadeFor(t *testing
 	b.existing[0].ID = "bm-srv-2" // the name now belongs to a new server
 	_, err = d.CheckPlan(context.Background(), p)
 	mustContain(t, refusal(t, err, "bm-reuse-not-ours").Message, "bm-srv-1", "bm-srv-2")
+}
+
+func TestBareMetalProposeKeepsBiosToUEFIConvertInTheVSpherePlan(t *testing.T) {
+	_, d := bmHarness(t, newBMVPC())
+	req := bmRequest()
+	req.BiosToUEFI = plan.BiosConvert
+	p, _, err := d.Propose(context.Background(), req)
+	if err != nil {
+		t.Fatalf("propose: %v", err)
+	}
+	if p.Target.BareMetal == nil || p.Target.BareMetal.BiosToUEFI != plan.BiosConvert {
+		t.Fatalf("the plan lost biosToUefi: convert: %+v", p.Target.BareMetal)
+	}
 }

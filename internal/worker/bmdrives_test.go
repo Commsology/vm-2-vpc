@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
 )
 
 func testKey(t *testing.T) []byte {
@@ -320,5 +320,28 @@ func TestMatchDrivesGoesByNameAndReadsAKeyOnlyEntry(t *testing.T) {
 	}
 	if _, err := matchDrives(drives, disks, []plan.BareMetalDisk{{Disk: "a", Drive: 0}, {Disk: "c", Drive: 1}}); err == nil {
 		t.Error("an entry for a disk the plan does not have was accepted")
+	}
+}
+
+// A BIOS guest's first write joins the drive with the MBR table turned into a GPT, then adds the EFI partition (D359).
+func TestWriteHeadConvertingToUEFIRunsTheHeadScriptAskingForTheTableChangeThenTheEFIPartitionScript(t *testing.T) {
+	reply := func(out string) func(string) (string, error) {
+		return func(script string) (string, error) {
+			if strings.Contains(script, "# bm-uefi.sh") {
+				return out, nil
+			}
+			return "", nil
+		}
+	}
+	s, r := newSession(reply("esp created 41943040\n"))
+	if err := s.WriteHeadConvertingToUEFI(context.Background(), bmServer); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.scripts) != 2 || !strings.Contains(r.scripts[0], "# bm-head.sh") || !strings.Contains(r.scripts[0], "UEFI_CONVERT='1'") || !strings.Contains(r.scripts[1], "# bm-uefi.sh") {
+		t.Fatalf("scripts: %v", r.scripts)
+	}
+	s, _ = newSession(reply("something else\n"))
+	if err := s.WriteHeadConvertingToUEFI(context.Background(), bmServer); err == nil {
+		t.Error("an answer that is neither esp created nor esp present was accepted")
 	}
 }

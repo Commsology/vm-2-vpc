@@ -2,7 +2,8 @@
 # MiB (SIGUSR1, then waits for the agent to say so, because the agent sets the flag a moment after the signal), copies
 # the held-back MiB from the worker onto the drive, and makes /dev/bmd0 the drive alone, so every later read and write
 # goes to the server. Then it moves the backup GPT to the end of the drive (sgdisk -e). Run again after the head is
-# written, it only repeats the last step. A boot disk with no GPT is refused before sgdisk touches it.
+# written, it only repeats the last step. A boot disk with no GPT is refused before sgdisk touches it,
+# except an MBR disk when UEFI_CONVERT is set (biosToUefi: convert), which sgdisk -g turns into GPT first.
 # WAIT_SECONDS is for tests.
 if [ ! -e "$headdir/head-written" ]; then
 	nbd=$(cat "$dir/nbd-0")
@@ -39,6 +40,13 @@ SERVER
 fi
 blockdev --flushbufs "$devdir/bmd0"
 pt=$(blkid -p -o value -s PTTYPE "$devdir/bmd0" || true)
+if [ "$pt" = dos ] && [ -n "${UEFI_CONVERT:-}" ]; then
+	# biosToUefi: convert (D359): the MBR table becomes a GPT in place. The partitions stay where they are, and the
+	# table's backup goes to the end of the drive.
+	sgdisk -g "$devdir/bmd0" >/dev/null
+	blockdev --flushbufs "$devdir/bmd0"
+	pt=gpt
+fi
 if [ "$pt" != gpt ]; then
 	echo "bm-head: the boot disk has no GPT partition table (found '$pt'); only a UEFI guest can boot on bare metal" >&2
 	exit 1

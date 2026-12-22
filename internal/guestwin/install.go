@@ -8,8 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestinstall"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestinstall"
 )
 
 // Names on the guest. The data folder holds the program (the push script runs `uninstall` from it, as
@@ -18,7 +19,7 @@ const (
 	DataDir     = `C:\ProgramData\v2v-guest`
 	BinaryName  = "v2v-guest.exe"
 	ServiceName = "v2v-guest"
-	ledgerName  = "ledger.json"
+	LedgerName  = "ledger.json"
 )
 
 // ErrInUse is returned by FileSystem.Remove and RemoveAll for a file that is a running program, which Windows cannot delete.
@@ -28,11 +29,36 @@ var ErrInUse = errors.New("the file is a running program")
 type Services interface {
 	// Create adds an automatic-start service that runs exe with args as LocalSystem.
 	Create(name, display, exe string, args ...string) error
+	// SetRecovery sets what the service manager does when the service fails, and Recovery reads it back.
+	SetRecovery(name string, p RecoveryPolicy) error
+	Recovery(name string) (RecoveryPolicy, error)
 	Start(name string) error
 	// Stop stops the service and waits until it has stopped; a service that is not running is not an error.
 	Stop(name string) error
 	// Delete removes the service; one that is gone is not an error.
 	Delete(name string) error
+}
+
+// RecoveryPolicy is what the service manager does when the service fails: Restart lists the pauses before each restart, in
+// the order of the failures; ResetSeconds is how long without a failure resets the count; OnNonCrash makes a stop with a
+// non-zero exit code count as a failure too.
+type RecoveryPolicy struct {
+	Restart      []time.Duration
+	ResetSeconds uint32
+	OnNonCrash   bool
+}
+
+// ServiceRecovery is the agent's policy. A service "is considered failed when it terminates without reporting a status of
+// SERVICE_STOPPED"; on the Nth failure the manager does the Nth action, and "if N is greater than cActions, the service
+// controller repeats the last action" (cited, SERVICE_FAILURE_ACTIONS). So a crash that repeats restarts the agent once a
+// minute, not every two seconds. The agent's own error exit (a move file it cannot use, a tracker it cannot open) is a stop
+// with a non-zero exit code, which counts only when the flag is set, and "the change takes effect the next time the system
+// is started" (cited, SERVICE_FAILURE_ACTIONS_FLAG): the killed-process case works at once, the error-exit case after a
+// restart of the machine.
+var ServiceRecovery = RecoveryPolicy{Restart: []time.Duration{2 * time.Second, 10 * time.Second, time.Minute}, ResetSeconds: 86400, OnNonCrash: true}
+
+func (p RecoveryPolicy) equal(q RecoveryPolicy) bool {
+	return slices.Equal(p.Restart, q.Restart) && p.ResetSeconds == q.ResetSeconds && p.OnNonCrash == q.OnNonCrash
 }
 
 // FileSystem is the file system as the agent needs it.
@@ -72,8 +98,31 @@ type Options struct {
 	FS       FileSystem
 	Session  Session
 	Journals Journals
-	IsAdmin  func() bool
-	Version  func() (major, minor, build uint32)
+	// Fence removes the stop's firewall rules (guestcutover.NetshFence). Uninstall does it first: a fence left behind
+	// would keep a server blocked from every client after the agent that made it is gone.
+	Fence FenceRemover
+	// Guard and Wait check, after the service started, that Defender left the agent alone; with no Guard the install does not check.
+	Guard Guard
+	Wait  func(time.Duration)
+	// DefenderExclusion is the opt-in option: add a Defender exclusion for the agent's own file, only in a data folder that
+	// only SYSTEM and Administrators can write, before the file is written, and remove it at uninstall. Say prints what the
+	// install is about to change.
+	DefenderExclusion bool
+	Say               func(format string, a ...any)
+	IsAdmin           func() bool
+	Version           func() (major, minor, build uint32)
+}
+
+// FenceRemover takes a fence away. A fence that is already gone is not an error.
+type FenceRemover interface{ Off() error }
+
+// ClearFence removes the fence the last stop left, if any. The agent calls it at every start: the rules are in the
+// firewall's persistent store, so a server that was fenced and then restarted, or started again after a fall-back, must not
+// stay blocked. A failure is logged and the agent goes on: it cannot make the fence worse.
+func ClearFence(f FenceRemover, logf func(format string, a ...any)) {
+	if err := f.Off(); err != nil {
+		logf("the firewall rules of an earlier stop could not be removed, so clients may still be blocked: %v", err)
+	}
 }
 
 // Ledger kinds, besides the "dir" and "file" of guestinstall.
@@ -81,25 +130,38 @@ const (
 	KindService = "service"
 	KindSession = "etw-session"
 	KindJournal = "usn-journal"
+	// KindExclusion is the Defender exclusion for the agent's own file, made only when the install is asked to.
+	KindExclusion = "defender-exclusion"
 )
 
-func (o Options) ledgerPath() string { return filepath.Join(o.Dir, ledgerName) }
+func (o Options) say(format string, a ...any) {
+	if o.Say != nil {
+		o.Say(format, a...)
+	}
+}
+
+func (o Options) ledgerPath() string { return filepath.Join(o.Dir, LedgerName) }
 
 // Install checks the system, writes the program and the data folder, adds the service and starts it. Every object is in
 // the ledger before it is made, so a failure part way leaves nothing that uninstall does not know. The ETW session is
 // started by the service when it runs; it is in the ledger from here.
 func Install(o Options) (guestinstall.Ledger, error) {
+	began := time.Now().Add(-time.Minute) // a minute of slack for a clock that differs a little
 	if !o.IsAdmin() {
 		return guestinstall.Ledger{}, errors.New("the agent installs from an administrator prompt: run it as Administrator")
 	}
 	if err := CheckVersion(o.Version()); err != nil {
 		return guestinstall.Ledger{}, err
 	}
+	if o.DefenderExclusion && o.Guard == nil {
+		return guestinstall.Ledger{}, errors.New("the Defender exclusion was asked for, but this install has no way to add it")
+	}
 	// Anyone can make a folder under ProgramData and would own it, and an owner can rewrite its access list and swap the
 	// program a LocalSystem service runs. An existing folder is the agent's only if its owner and access list are the
 	// ones the agent sets and its ledger names nothing foreign: a ledger alone proves nothing, since the folder's maker
 	// could have written it.
 	var l guestinstall.Ledger
+	again := false
 	exists, err := o.FS.Exists(o.Dir)
 	if err != nil {
 		return l, err
@@ -112,8 +174,17 @@ func Install(o Options) (guestinstall.Ledger, error) {
 			err = o.validate(l)
 		}
 		if err != nil || len(l.Objects) == 0 {
+			if err == nil {
+				// An uninstall cannot delete the program file of the process that runs it, so it schedules the delete for the next
+				// restart and the file stays until then, with no ledger. An install over it would have that pending delete remove the
+				// new program at the next restart, so the install waits for the restart (#910).
+				if left, _ := o.FS.Exists(filepath.Join(o.Dir, BinaryName)); left {
+					return guestinstall.Ledger{}, fmt.Errorf("%s holds %s and no ledger: if the agent was removed from this server earlier, Windows deletes that file only at the next restart, so restart the server, then run install again; if you did not make the folder, check who did, remove it, and run install again", o.Dir, BinaryName)
+				}
+			}
 			return guestinstall.Ledger{}, fmt.Errorf("%s already exists and was not made by this agent: check who made it, remove it, and run install again", o.Dir)
 		}
+		again = true
 	} else {
 		if err := o.FS.MkdirNew(o.Dir); err != nil {
 			return l, err
@@ -124,25 +195,68 @@ func Install(o Options) (guestinstall.Ledger, error) {
 		}
 	}
 	bin := filepath.Join(o.Dir, BinaryName)
-	for _, obj := range []guestinstall.Object{{Kind: "file", Path: bin}, {Kind: KindSession, Path: SessionName}, {Kind: KindService, Path: ServiceName}} {
-		if !slices.Contains(l.Objects, obj) {
+	if again {
+		// Run again over an installed agent, as for a move whose worker was replaced and so has a new per-move file (#867): Windows
+		// will not replace a program that runs, so the service stops first, and it starts again with the new file below. The
+		// service the ledger holds is not made twice.
+		if err := o.Services.Stop(ServiceName); err != nil {
+			return l, fmt.Errorf("the running agent could not be stopped to replace its file: %w", err)
+		}
+	}
+	objs := []guestinstall.Object{{Kind: "file", Path: bin}, {Kind: KindSession, Path: SessionName}, {Kind: KindService, Path: ServiceName}}
+	if o.DefenderExclusion {
+		objs = slices.Insert(objs, 0, guestinstall.Object{Kind: KindExclusion, Path: bin})
+	}
+	for _, obj := range objs {
+		held := slices.Contains(l.Objects, obj)
+		if !held {
 			if err := record(o, obj); err != nil {
 				return l, err
 			}
 			l.Objects = append(l.Objects, obj)
 		}
 		switch obj.Kind {
+		case KindExclusion:
+			if held {
+				continue
+			}
+			// the exclusion is worth having only if no one else can put a file where it applies, so the folder is checked first
+			if err := o.FS.CheckFolder(o.Dir); err != nil {
+				return l, fmt.Errorf("no Defender exclusion was added, because %s is not safe for one (%w)", o.Dir, err)
+			}
+			o.say("adding a Windows Defender exclusion for the one file %s (not the folder, not a wildcard), so Defender does not quarantine the agent; uninstall removes it", bin)
+			if err := o.Guard.AddExclusion(bin); err != nil {
+				return l, err
+			}
 		case "file":
 			if err := o.FS.WriteFile(bin, o.Binary); err != nil {
+				if BlockedByDefender(err) {
+					return l, removedByDefender(o.Dir, err.Error())
+				}
 				return l, err
 			}
 		case KindService:
+			if held {
+				continue
+			}
 			if err := o.Services.Create(ServiceName, "Move agent", bin, "run"); err != nil {
 				return l, err
 			}
+			if err := o.Services.SetRecovery(ServiceName, ServiceRecovery); err != nil {
+				return l, fmt.Errorf("set the service's recovery actions: %w", err)
+			}
+			if got, err := o.Services.Recovery(ServiceName); err != nil || !got.equal(ServiceRecovery) {
+				return l, fmt.Errorf("the service manager did not keep the service's recovery actions (asked for %+v, read back %+v, %v): the agent would not restart after a crash", ServiceRecovery, got, err)
+			}
 		}
 	}
-	return l, o.Services.Start(ServiceName)
+	if err := o.Services.Start(ServiceName); err != nil {
+		if BlockedByDefender(err) {
+			return l, removedByDefender(o.Dir, err.Error())
+		}
+		return l, err
+	}
+	return l, checkSurvived(o, began)
 }
 
 // Removed is one object uninstall took away. AfterExit is true for an object Windows cannot delete while the program
@@ -157,6 +271,12 @@ type Removed struct {
 func Uninstall(o Options) ([]Removed, error) {
 	if !o.IsAdmin() {
 		return nil, errors.New("the agent uninstalls from an administrator prompt: run it as Administrator")
+	}
+	if o.Fence == nil {
+		return nil, errors.New("uninstall has no way to remove the fence")
+	}
+	if err := o.Fence.Off(); err != nil {
+		return nil, fmt.Errorf("the fence could not be removed, so nothing was uninstalled: %w", err)
 	}
 	if exists, err := o.FS.Exists(o.Dir); err != nil || !exists {
 		return nil, err
@@ -187,6 +307,13 @@ func Uninstall(o Options) ([]Removed, error) {
 			err = o.Session.Stop()
 		case KindJournal:
 			err = o.Journals.Delete(obj.Path)
+		case KindExclusion:
+			if o.Guard == nil {
+				err = errors.New("no way to remove the Defender exclusion")
+			} else {
+				o.say("removing the Windows Defender exclusion for the file %s", obj.Path)
+				err = o.Guard.RemoveExclusion(obj.Path)
+			}
 		case "file":
 			err = o.FS.Remove(obj.Path)
 		case "dir":
@@ -223,6 +350,8 @@ func (o Options) validate(l guestinstall.Ledger) error {
 			ok = obj.Path == ServiceName
 		case KindSession:
 			ok = obj.Path == SessionName
+		case KindExclusion:
+			ok = sameDir(obj.Path, filepath.Join(o.Dir, BinaryName))
 		case KindJournal:
 			ok = len(obj.Path) == 2 && obj.Path[1] == ':' && (obj.Path[0]|0x20) >= 'a' && (obj.Path[0]|0x20) <= 'z'
 		default:

@@ -12,11 +12,11 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // Batch is the file or request: an optional mapping for every entry, the mode entries take when they name none, and
@@ -49,6 +49,7 @@ type Entry struct {
 	WorkerProfile        string   `yaml:"workerProfile,omitempty" json:"workerProfile,omitempty"`
 	SSHKey               string   `yaml:"sshKey,omitempty" json:"sshKey,omitempty"`
 	WorkerBootGB         int      `yaml:"workerBootGB,omitempty" json:"workerBootGB,omitempty"`
+	ShrinkBootToGB       int      `yaml:"shrinkBootToGB,omitempty" json:"shrinkBootToGB,omitempty"`
 	Tags                 []string `yaml:"tags,omitempty" json:"tags,omitempty"`
 	SecurityGroups       []string `yaml:"securityGroups,omitempty" json:"securityGroups,omitempty"`
 	WorkerSecurityGroups []string `yaml:"workerSecurityGroups,omitempty" json:"workerSecurityGroups,omitempty"`
@@ -59,6 +60,7 @@ type Entry struct {
 	Licence              string   `yaml:"licence,omitempty" json:"licence,omitempty"`
 	AcceptDoubleCharge   bool     `yaml:"acceptDoubleCharge,omitempty" json:"acceptDoubleCharge,omitempty"`
 	Firmware             string   `yaml:"firmware,omitempty" json:"firmware,omitempty"`
+	GuestFamily          string   `yaml:"guestFamily,omitempty" json:"guestFamily,omitempty"`
 	// BitLockerAfterMove is keep or suspend (issue #314); the entry's disk keys come from its plan file or are given on a
 	// plan page.
 	BitLockerAfterMove string `yaml:"bitlockerAfterMove,omitempty" json:"bitlockerAfterMove,omitempty"`
@@ -95,10 +97,10 @@ func (e Entry) request(batchMapping, batchSource string) moves.ProposeRequest {
 	r := moves.ProposeRequest{
 		VM: e.VM, Subnet: e.Subnet, IP: e.IP, Region: e.Region, Name: e.Name, Profile: e.Profile,
 		StockImage: e.StockImage, WorkerImage: e.WorkerImage, WorkerPrebuilt: e.WorkerPrebuilt,
-		WorkerProfile: e.WorkerProfile, SSHKey: e.SSHKey, WorkerBootGB: e.WorkerBootGB, Warm: e.Mode == plan.ModeWarm,
+		WorkerProfile: e.WorkerProfile, SSHKey: e.SSHKey, WorkerBootGB: e.WorkerBootGB, ShrinkBootToGB: e.ShrinkBootToGB, Warm: e.Mode == plan.ModeWarm,
 		Tags: e.Tags, SecurityGroups: e.SecurityGroups, WorkerSecurityGroups: e.WorkerSecurityGroups,
 		Source: e.Source, RestorePoint: e.RestorePoint, BootDisk: e.BootDisk, MalwareReason: e.MalwareReason,
-		DiskKeys: e.DiskKeys, Licence: e.Licence, BitLockerAfterMove: e.BitLockerAfterMove, AcceptDoubleCharge: e.AcceptDoubleCharge, Firmware: e.Firmware, Namespace: e.Namespace, StopSource: e.StopSource, AllowTurnOff: e.AllowTurnOff, Mapping: e.Mapping,
+		DiskKeys: e.DiskKeys, Licence: e.Licence, BitLockerAfterMove: e.BitLockerAfterMove, AcceptDoubleCharge: e.AcceptDoubleCharge, Firmware: e.Firmware, GuestFamily: e.GuestFamily, Namespace: e.Namespace, StopSource: e.StopSource, AllowTurnOff: e.AllowTurnOff, Mapping: e.Mapping,
 	}
 	if r.Mapping == "" {
 		r.Mapping = batchMapping
@@ -107,7 +109,7 @@ func (e Entry) request(batchMapping, batchSource string) moves.ProposeRequest {
 	if r.SourceName == "" {
 		r.SourceName = batchSource
 	}
-	if r.Source == plan.SourceOVA {
+	if r.Source == plan.SourceOVA || r.Source == plan.SourceImage {
 		r.SourceName = ""
 	}
 	return r
@@ -238,7 +240,7 @@ func Check(ctx context.Context, d Deps, b Batch, running []moves.RunningMove, re
 		moving = append(moving, moves.RunningMove{Plan: p, Source: src})
 	}
 	for i, c := range ok {
-		if c.Plan.IsClassic() {
+		if c.Plan.IsClassic() || c.Plan.IsMachine() {
 			reasons = append(reasons, help.New("batch-entry-refused", index[i], c.Entry.label(), help.Text("batch-classic-not-supported")))
 		}
 	}

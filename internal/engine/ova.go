@@ -4,11 +4,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/ova"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/ova"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // An OVA move (plan 2026-11-27-ova-source, Task 2) reads a file instead of a machine: it has no power state, snapshot or
@@ -40,7 +40,8 @@ func (r *run) stepPlanOVA(p plan.Plan) error {
 	if p.Mode != plan.ModeCold {
 		return help.Errorf("move-needs-cold")
 	}
-	if p.OVA == nil {
+	link := p.FileLink()
+	if link == nil {
 		return help.Errorf("plan-no-ova")
 	}
 	for _, dk := range p.Disks {
@@ -48,7 +49,7 @@ func (r *run) stepPlanOVA(p plan.Plan) error {
 			return help.Errorf("ova-disk-name-unsafe", dk.Name)
 		}
 	}
-	if _, err := r.e.d.ResolveOVA(r.ctx, p.OVA.URL); err != nil {
+	if _, err := r.e.d.ResolveOVA(r.ctx, link.URL); err != nil {
 		return err
 	}
 	return r.checkPlanBody(p)
@@ -73,12 +74,17 @@ func (r *run) fetchOVA(p plan.Plan) error {
 	}
 	r.ow = ow
 	// the destination is checked again now, hours after the plan: the worker is pinned to the address checked here
-	ip, err := r.e.d.ResolveOVA(r.ctx, p.OVA.URL)
+	link := p.FileLink()
+	ip, err := r.e.d.ResolveOVA(r.ctx, link.URL)
 	if err != nil {
 		return err
 	}
 	ordered := bootFirst(p)
-	fetch := worker.OVAFetch{URL: p.OVA.URL, IP: ip, SHA256: p.OVA.SHA256, TotalBytes: p.OVA.TotalFileBytes, ScratchBytes: int64(ovaScratchGB(p)) << 30, WholeDrive: r.bareMetal()}
+	fetch := worker.OVAFetch{URL: link.URL, IP: ip, SHA256: link.SHA256, TotalBytes: link.TotalFileBytes, ScratchBytes: int64(ovaScratchGB(p)) << 30, WholeDrive: r.bareMetal()}
+	source := "ova"
+	if p.SourceKind() == plan.SourceImage {
+		fetch.Format, fetch.VirtualBytes, source = ova.QemuFormat(link.Format), link.VirtualBytes, "image"
+	}
 	for _, dk := range ordered {
 		fetch.Disks = append(fetch.Disks, worker.OVADisk{Device: r.targets[dk.Name].Name, File: dk.Name})
 	}
@@ -93,7 +99,7 @@ func (r *run) fetchOVA(p plan.Plan) error {
 	if err := ow.StartOVAFetch(r.ctx, fetch); err != nil {
 		return err
 	}
-	return r.waitFetch(ow.OVAStatus, worker.OVAStatus.Err, "ova", ordered, start)
+	return r.waitFetch(ow.OVAStatus, worker.OVAStatus.Err, source, ordered, start)
 }
 
 // waitFetch polls the fetch until it is done, fails, or the worker stays silent too long. Each disk written is recorded
@@ -228,10 +234,11 @@ func (r *run) dropOVAScratch() {
 // hideOVAURL makes the move's filter hide the query of the OVA's address (a pre-signed signature) wherever it is
 // echoed: in a curl error, a log of the conversion, a step's error. The address without its query stays readable.
 func (r *run) hideOVAURL(p plan.Plan) {
-	if p.OVA == nil {
+	link := p.FileLink()
+	if link == nil {
 		return
 	}
-	secrets := ova.Secrets(p.OVA.URL)
+	secrets := ova.Secrets(link.URL)
 	if len(secrets) == 0 {
 		return
 	}

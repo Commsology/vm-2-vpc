@@ -26,5 +26,9 @@ type Settings struct {
 }
 
 func (s *Server) settings(w http.ResponseWriter, _ *http.Request) {
+	if s.d.SettingsNow != nil {
+		s.writeJSON(w, http.StatusOK, s.d.SettingsNow())
+		return
+	}
 	s.writeJSON(w, http.StatusOK, s.d.Settings)
 }

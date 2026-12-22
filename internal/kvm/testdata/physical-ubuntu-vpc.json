@@ -1,0 +1,58 @@
+{
+  "arrays": [],
+  "cpus": 2,
+  "disks": [
+    {
+      "bytes": 10737418240,
+      "name": "vdb",
+      "needs": [],
+      "partitions": [
+        {
+          "fstype": "ext4",
+          "name": "vdb1",
+          "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4"
+        },
+        {
+          "fstype": "",
+          "name": "vdb14",
+          "parttype": "21686148-6449-6e6f-744e-656564454649"
+        },
+        {
+          "fstype": "vfat",
+          "name": "vdb15",
+          "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+        },
+        {
+          "fstype": "ext4",
+          "name": "vdb16",
+          "parttype": "bc13c2ff-59e6-4262-a352-b275fd6f7172"
+        }
+      ],
+      "system": {
+        "family": "linux",
+        "id": "ubuntu",
+        "version": "24.04"
+      },
+      "table": "gpt"
+    },
+    {
+      "bytes": 376832,
+      "name": "vdc",
+      "needs": [],
+      "partitions": [],
+      "table": ""
+    },
+    {
+      "bytes": 45056,
+      "name": "vdd",
+      "needs": [],
+      "partitions": [],
+      "table": ""
+    }
+  ],
+  "firmware": "bios",
+  "hostname": "p2vlab",
+  "memoryMiB": 7941,
+  "tpm": false,
+  "version": 1
+}

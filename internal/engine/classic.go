@@ -9,15 +9,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classic"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/rescue"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/classic"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/rescue"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
-// A Classic move (spec docs/specs/2026-12-03-classic-sources.md, section 5.2) reads a server that is running or off. The
+// A Classic move (the classic-sources spec, section 5.2) reads a server that is running or off. The
 // target is made first and the source keeps running until the target exists. The tool then stops the server, starts
 // Classic's rescue system on it, logs in once with the root password Classic holds, and swaps to the move's own key. The
 // worker reads each disk read-only through the copy agent and writes its used blocks onto the target's volume, where the shared
@@ -234,7 +234,7 @@ func (r *run) stepStopClassic(p plan.Plan) error {
 	st.Method = stopStopped
 	st.RescueStarted = true
 	r.setClassicStop(st)
-	if err := c.API.StartRescue(ctx, kind, id); err != nil {
+	if err := r.classicCommand(ctx, "start of rescue", p.VM.Name, func() error { return c.API.StartRescue(ctx, kind, id) }); err != nil {
 		return err
 	}
 	if wasOff {
@@ -246,11 +246,38 @@ func (r *run) stepStopClassic(p plan.Plan) error {
 	return nil
 }
 
+// classicCommand runs one Classic power or rescue command. Classic refuses a command with HTTP 500 for a while after a remote
+// management command was issued to the server, such as the end of a rescue (finding P-824: 6 and 15 minutes after), so a
+// command refused for that reason is asked again every Poll, for up to Timeouts.PowerRetry (20 minutes when zero). Any other
+// error is returned at once. When the limit passes, the failure names the command, the server and the limit.
+func (r *run) classicCommand(ctx context.Context, what, name string, call func() error) error {
+	limit := r.e.d.Timeouts.PowerRetry
+	if limit <= 0 {
+		limit = 20 * time.Minute
+	}
+	deadline := time.Now().Add(limit)
+	for {
+		err := call()
+		if err == nil || !strings.Contains(err.Error(), "recently been issued") {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return help.Errorf("classic-power-busy", what, name, limit, err)
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(r.e.d.Timeouts.Poll):
+		}
+	}
+}
+
 // stopClassicServer turns a bare metal server off and waits until Classic reports it off.
 func (r *run) stopClassicServer(ctx context.Context, c *ClassicSource, kind classic.Kind, id int, name string, wait time.Duration) error {
 	// Classic refuses a power off of a server that is already halted with HTTP 500, as it is after the agent has powered the
 	// guest off, and may still report that server running (#638); the wait below then sees it go off
-	if err := c.API.PowerOff(ctx, kind, id); err != nil && !strings.Contains(err.Error(), "already been halted") {
+	err := r.classicCommand(ctx, "power off", name, func() error { return c.API.PowerOff(ctx, kind, id) })
+	if err != nil && !strings.Contains(err.Error(), "already been halted") {
 		return err
 	}
 	if !r.waitClassicOff(ctx, c, kind, id, wait) {
@@ -322,7 +349,8 @@ func classicDrives(p plan.Plan, found []rescue.Disk) ([]worker.ClassicDrive, boo
 		if match < 0 {
 			return nil, false, help.Errorf("classic-rescue-disks-differ", fmt.Sprintf("the plan's disk %s (%d bytes) is not among them%s", dk.Name, dk.SizeBytes, classicListDisksHint(kind, disks)))
 		}
-		if volume := int64(dk.CapacityGB) * bytesPerGiB; disks[match].SizeBytes > volume {
+		shrunk := dk.Role == plan.RoleBoot && p.Target.ShrinkBootToGB > 0
+		if volume := int64(dk.CapacityGB) * bytesPerGiB; !p.Target.IsBareMetal() && !shrunk && disks[match].SizeBytes > volume {
 			return nil, false, help.Errorf("classic-rescue-disks-differ", fmt.Sprintf("%s (%d bytes) is larger than the volume made for the plan's disk %s (%d GB, %d bytes)", disks[match].Path, disks[match].SizeBytes, dk.Name, dk.CapacityGB, volume))
 		}
 		used[match] = true
@@ -404,7 +432,7 @@ func (r *run) stepClassicLogin(p plan.Plan) (err error) {
 }
 
 // classicInRescue is the check made before each try of the login: the tool asked Classic for the rescue system and Classic
-// answered true (recorded before the call), and Classic reports the server running, not off. The root password is not sent
+// answered true (recorded before the call), Classic reports the server running, not off, and no transaction of Classic's is working on it. The root password is not sent
 // otherwise.
 func (r *run) classicInRescue(ctx context.Context, c *ClassicSource, p plan.Plan) error {
 	if st := r.classicStop(); st == nil || !st.RescueStarted || st.Method != stopStopped {
@@ -416,6 +444,12 @@ func (r *run) classicInRescue(ctx context.Context, c *ClassicSource, p plan.Plan
 	}
 	if srv.PowerState != classic.PowerOn {
 		return help.Errorf("classic-power-state", p.VM.Name, srv.PowerState)
+	}
+	// A server that was already in a rescue system answers the login until Classic stops it for the new rescue call, and the
+	// call's own transaction (about 3.5 minutes) ends only when the new rescue system is up (11 December 2026, move ffd2b960).
+	if srv.TransactionActive {
+		r.logf("move %s: the login try was declined: Classic has an active transaction on %s, so the root password was not sent", r.id, p.VM.Name)
+		return help.Errorf("classic-rescue-transaction", p.VM.Name)
 	}
 	return nil
 }
@@ -443,8 +477,16 @@ func (r *run) classicFetch(p plan.Plan) (worker.ClassicFetch, []plan.Disk) {
 		index[dk.Name] = i
 	}
 	var f worker.ClassicFetch
+	// The boot disk on a bare metal drive is made smaller when it does not fit (spec 22). The drive keeps room for the EFI
+	// partition when the conversion adds one, as the plan check counts it.
+	efiRoom := p.Target.BareMetal != nil && p.Target.BareMetal.BiosToUEFIMode() == plan.BiosConvert && p.Guest.Firmware != "efi"
 	for _, dk := range ordered {
-		f.Pairs = append(f.Pairs, worker.ClassicPair{Source: "csrc" + strconv.Itoa(index[dk.Name]), Target: r.targets[dk.Name].Name, Boot: dk.Role == plan.RoleBoot})
+		boot := dk.Role == plan.RoleBoot
+		// a boot disk onto a smaller boot volume of a virtual server is made smaller the same way (spec 23); every gap of the
+		// volume is zeroed then, because the shrunk copy is a whole disk, and no room is kept for an EFI partition
+		volume := boot && !r.bareMetal() && p.Target.ShrinkBootToGB > 0
+		f.Pairs = append(f.Pairs, worker.ClassicPair{Source: "csrc" + strconv.Itoa(index[dk.Name]), Target: r.targets[dk.Name].Name, Boot: boot, WholeDrive: r.bareMetal() || volume,
+			ShrinkToDrive: boot && r.bareMetal() || volume, EFIRoom: boot && r.bareMetal() && efiRoom})
 	}
 	return f, ordered
 }
@@ -456,6 +498,48 @@ func (r *run) stepFetchClassic(p plan.Plan) error {
 	if err := r.hookBefore(p, pointBeforeFirstCopy); err != nil {
 		return err
 	}
+	defer r.dropClassic()
+	if err := r.fetchClassic(p); err != nil {
+		return err
+	}
+	return r.checkClassicBootLayout(p)
+}
+
+// checkClassicBootLayout reads the partitions of the boot volume the fetch wrote. Classic does not report firmware, so the plan
+// assumed BIOS; a guest with an EFI system partition and no BIOS boot partition (by type, or once the EFI partition is found
+// from the guest's file system table when the types are swapped) does not start on a second-generation profile,
+// which has BIOS only, and is refused here, before the conversion and before the new server is made. A bare metal target
+// has its own check. The cause is inferred from the one run in which the same guest booted on a third-generation profile
+// and not on a second-generation one (finding P-824); no console output showed it (#903).
+func (r *run) checkClassicBootLayout(p plan.Plan) error {
+	if r.bareMetal() {
+		return nil
+	}
+	boot := bootFirst(p)[0]
+	layout, err := r.clw.BootLayout(r.ctx, r.targets[boot.Name].Name)
+	if err != nil {
+		return err
+	}
+	if plan.ProfileFamily(p.Target.Profile) != "gen2" {
+		return nil
+	}
+	// The types of the partitions can be swapped, so a disk that only UEFI starts reads as having a BIOS boot partition
+	// (#924). The second read finds the EFI system partition from the guest's file system table, as the bare metal path does.
+	efiOnly := layout == "gpt-efi"
+	if !efiOnly {
+		if efiOnly, err = r.clw.EFIOnlyBoot(r.ctx, r.targets[boot.Name].Name); err != nil {
+			return err
+		}
+	}
+	if efiOnly {
+		return help.Errorf("classic-efi-on-gen2-profile", p.VM.Name, p.Target.Profile)
+	}
+	return nil
+}
+
+// fetchClassic is the fetch of stepFetchClassic without its hook, and it leaves the disks attached and the agent running: the
+// caller drops them. Onto a bare metal server it writes every gap of each disk, because a drive holds the stock image's data.
+func (r *run) fetchClassic(p plan.Plan) error {
 	cw, ok := r.wk.(ClassicWorker)
 	if !ok {
 		return help.Errorf("worker-no-classic-support")
@@ -466,7 +550,6 @@ func (r *run) stepFetchClassic(p plan.Plan) error {
 	r.rec.Passes = nil
 	r.mu.Unlock()
 	r.save()
-	defer r.dropClassic()
 	start := r.e.d.Now()
 	if err := cw.StartClassicFetch(r.ctx, fetch); err != nil {
 		return err
@@ -477,6 +560,9 @@ func (r *run) stepFetchClassic(p plan.Plan) error {
 	}
 	failure := func(st worker.OVAStatus) error {
 		r.logClassicReports(st, fetch, ordered)
+		if !r.bareMetal() {
+			return worker.ClassicStatus{OVAStatus: st}.ErrToVolume()
+		}
 		return worker.ClassicStatus{OVAStatus: st}.Err()
 	}
 	return r.waitFetch(status, failure, "classic", ordered, start)
@@ -525,10 +611,16 @@ func (r *run) stepConfirmClassic(p plan.Plan) error {
 	if err := r.stepConfirmHook(p); err != nil {
 		return err
 	}
+	r.powerOffClassicSource(p)
+	return nil
+}
+
+// powerOffClassicSource is the power off of the Classic server once the new server has answered. A failure is a warning.
+func (r *run) powerOffClassicSource(p plan.Plan) {
 	c := r.e.d.Classic
 	if p.Classic == nil || c == nil || c.API == nil {
 		r.warn(help.New("classic-source-power-off-failed", p.VM.Name, "no Classic account is set in this control process"))
-		return nil
+		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), r.e.d.Timeouts.Tidy)
 	defer cancel()
@@ -536,14 +628,14 @@ func (r *run) stepConfirmClassic(p plan.Plan) error {
 	// cannot be read, the power off is asked for as before.
 	if srv, err := c.API.Describe(ctx, classicKind(p), p.Classic.ID); err == nil && srv.PowerState == classic.PowerOff {
 		r.note(help.New("note-classic-source-already-off-after-move", p.VM.Name))
-		return nil
+		return
 	}
 	if err := c.API.PowerOff(ctx, classicKind(p), p.Classic.ID); err != nil {
 		r.warn(help.New("classic-source-power-off-failed", p.VM.Name, err))
-		return nil
+		return
 	}
 	r.note(help.New("note-classic-source-powered-off", p.VM.Name))
-	return nil
+	return
 }
 
 // putClassicBack is the fall-back's last part: rescue is ended if the tool asked for it, which boots the server's own
@@ -586,6 +678,11 @@ func (r *run) putClassicBack(p plan.Plan) {
 			return
 		}
 		how = "powered on"
+	}
+	if !st.RescueStarted {
+		// an agent move reads the running server: rescue was never started, and the server was shut down by the final pass
+		r.note(help.New("note-classic-source-restarted", p.VM.Name, how))
+		return
 	}
 	r.note(help.New("note-classic-source-put-back", p.VM.Name, how))
 }

@@ -1,5 +1,5 @@
 // Package guesttrack tracks which blocks of a whole disk changed on a Linux guest, for the warm-move agent (spec
-// docs/specs/2026-12-04-warm-agent.md, section 4.1). Two eBPF programs stamp each completed write into a map with the
+// the warm-agent spec, section 4.1). Two eBPF programs stamp each completed write into a map with the
 // current generation; each pass raises the generation and copies the blocks stamped in the last three. The arithmetic
 // here is pure so it can be tested without a kernel; loading and reading the programs sits behind Kernel.
 package guesttrack

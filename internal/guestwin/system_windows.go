@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"time"
 	"unsafe"
+
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcutover"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
@@ -39,9 +42,61 @@ func (scm) Create(name, display, exe string, args ...string) error {
 	if err != nil {
 		return err
 	}
+	return s.Close()
+}
+
+func (scm) SetRecovery(name string, p RecoveryPolicy) error {
+	m, err := mgr.Connect()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(name)
+	if err != nil {
+		return err
+	}
 	defer s.Close()
-	again := mgr.RecoveryAction{Type: mgr.ServiceRestart, Delay: 2 * time.Second}
-	return s.SetRecoveryActions([]mgr.RecoveryAction{again, again, again}, 86400)
+	actions := make([]mgr.RecoveryAction, len(p.Restart))
+	for i, d := range p.Restart {
+		actions[i] = mgr.RecoveryAction{Type: mgr.ServiceRestart, Delay: d}
+	}
+	if err := s.SetRecoveryActions(actions, p.ResetSeconds); err != nil {
+		return err
+	}
+	return s.SetRecoveryActionsOnNonCrashFailures(p.OnNonCrash)
+}
+
+func (scm) Recovery(name string) (RecoveryPolicy, error) {
+	m, err := mgr.Connect()
+	if err != nil {
+		return RecoveryPolicy{}, err
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(name)
+	if err != nil {
+		return RecoveryPolicy{}, err
+	}
+	defer s.Close()
+	actions, err := s.RecoveryActions()
+	if err != nil {
+		return RecoveryPolicy{}, err
+	}
+	reset, err := s.ResetPeriod()
+	if err != nil {
+		return RecoveryPolicy{}, err
+	}
+	flag, err := s.RecoveryActionsOnNonCrashFailures()
+	if err != nil {
+		return RecoveryPolicy{}, err
+	}
+	p := RecoveryPolicy{ResetSeconds: reset, OnNonCrash: flag}
+	for _, a := range actions {
+		if a.Type != mgr.ServiceRestart {
+			return RecoveryPolicy{}, fmt.Errorf("the service has a recovery action of type %d, which is not a restart", a.Type)
+		}
+		p.Restart = append(p.Restart, a.Delay)
+	}
+	return p, nil
 }
 
 func (scm) Start(name string) error {
@@ -56,6 +111,38 @@ func (scm) Start(name string) error {
 	}
 	defer s.Close()
 	return s.Start()
+}
+
+// State says whether the service exists and runs.
+func (scm) State(name string) (exists, running bool, err error) {
+	m, err := mgr.Connect()
+	if err != nil {
+		return false, false, err
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(name)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	defer s.Close()
+	st, err := s.Query()
+	if err != nil {
+		return true, false, err
+	}
+	return true, st.State == svc.Running, nil
+}
+
+// runPowerShell runs one script with the system's PowerShell and returns what it printed.
+func runPowerShell(script string) (string, error) {
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		root = `C:\Windows`
+	}
+	out, err := exec.Command(filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", script).Output()
+	return string(out), err
 }
 
 func (scm) Stop(name string) error {
@@ -242,6 +329,8 @@ func SystemOptions(binary []byte) Options {
 		FS:       files{},
 		Session:  NewSession(),
 		Journals: journals{},
+		Fence:    guestcutover.NetshFence{Run: guestcutover.RunNetsh},
+		Guard:    PowerShellGuard{Run: runPowerShell, State: scm{}.State},
 		IsAdmin:  func() bool { return windows.GetCurrentProcessToken().IsElevated() },
 		Version: func() (uint32, uint32, uint32) {
 			v := windows.RtlGetVersion()

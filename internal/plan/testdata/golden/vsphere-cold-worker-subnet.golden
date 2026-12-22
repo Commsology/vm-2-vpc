@@ -1,0 +1,43 @@
+version: 1
+vm:
+    vcenter: vc.example
+    moref: vm-42
+    name: web1
+    folder: v2v-run
+guest:
+    family: linux
+    os: ubuntu
+    firmware: bios
+    toolsRunning: true
+target:
+    region: eu-de
+    zone: eu-de-3
+    resourceGroup: vsphere-2-vpc-rg
+    vpc: v2v-vpc
+    subnet: v2v-sn
+    ip: 10.0.0.10
+    securityGroups:
+        - v2v-sg
+    name: web1
+    profile: bx3d-2x10
+    stockImage: ubuntu-24
+    secureBoot: false
+    tags:
+        - project:vsphere-2-vpc
+worker:
+    profile: bx2-4x16
+    image: ubuntu-24
+    bootGB: 50
+    subnet: v2v-workers
+disks:
+    - key: 2000
+      name: disk0
+      sizeBytes: 21474836480
+      role: boot
+      capacityGB: 20
+      volumeProfile: general-purpose
+      datastore: nfs1
+      datastoreType: nfs
+mode: cold
+warning plan-mac-changes: the new server's card gets a MAC address VPC chooses (the source's: not recorded in this plan); Linux network settings that name the old address are rewritten, but software licensed to a MAC address must be licensed again
+warning plan-confirm-reach: the confirm step reaches the new server for web1 from the control server on SSH (tcp 22) and waits until it answers, so the security group v2v-sg of the new server must allow tcp 22 from the control server; if it does not, the step waits for the whole boot time and then fails. The tool does not check the rules

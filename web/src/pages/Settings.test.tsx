@@ -67,6 +67,6 @@ describe('Settings page', () => {
     render(<Settings />);
     await screen.findByText('v2vd has no settings');
     expect(screen.getByText(/administrator/)).toBeTruthy();
-    expect(document.title).toBe('Settings – vSphere to VPC');
+    expect(document.title).toBe('Settings – VM to VPC');
   });
 });

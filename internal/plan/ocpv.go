@@ -1,8 +1,8 @@
 package plan
 
 import (
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/ocpv"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/ocpv"
 )
 
 // OCPV names the OpenShift Virtualization VM an OCPV plan moves. A plan never holds a token: the cluster's address and
@@ -25,7 +25,7 @@ func (p Plan) checkOCPV() []error {
 	if p.VM.MoRef != "" {
 		errs = append(errs, help.Errorf("plan-ocpv-names-vm"))
 	}
-	if p.Backup != nil || p.OVA != nil || p.HyperV != nil {
+	if p.Backup != nil || p.OVA != nil || p.Image != nil || p.HyperV != nil {
 		errs = append(errs, help.Errorf("plan-ocpv-names-other-source"))
 	}
 	if p.OCPV == nil || ocpv.ValidName("namespace", p.OCPV.Namespace) != nil || ocpv.ValidName("VM", p.OCPV.VM) != nil {

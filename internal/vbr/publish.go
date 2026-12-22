@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // Mount is a published restore point: an iSCSI target the worker logs in to.

@@ -2,6 +2,7 @@ package pkgmirror
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"sort"
 	"strings"
@@ -26,6 +27,8 @@ var public = resolver(map[string]string{
 	"archive.ubuntu.com": "91.189.91.82", "de.archive.ubuntu.com": "141.30.13.20", "security.ubuntu.com": "91.189.91.83",
 	"deb.debian.org": "151.101.2.132", "security.debian.org": "199.232.178.132", "mirror.corp.example": "10.1.2.3", "evil.example": "169.254.169.254",
 	"ibm.example": "161.26.0.7", "rebind.archive.ubuntu.com": "166.9.1.1,91.189.91.82",
+	"mirrors.service.networklayer.com": "161.26.0.7", "mirror2.service.networklayer.com": "166.9.5.5,161.26.0.8",
+	"mixed.example": "161.26.0.7,169.254.169.254", "loop.example": "127.0.0.1", "split.example": "161.26.0.7,91.189.91.82",
 })
 
 func filter(system, list string, operator ...string) Result {
@@ -89,7 +92,7 @@ func TestBlockedAddressesAreRefusedEvenWhenTheOperatorListsThem(t *testing.T) {
 
 func TestAHostThatResolvesIntoARefusedRangeIsDropped(t *testing.T) {
 	for _, h := range []string{"evil.example", "ibm.example", "rebind.archive.ubuntu.com", "unresolvable.archive.ubuntu.com"} {
-		r := filter("ubuntu", "deb http://"+h+"/ubuntu noble main\n", "evil.example", "ibm.example")
+		r := filter("ubuntu", "deb http://"+h+"/ubuntu noble main\n", "evil.example")
 		if r.Kept != 0 {
 			t.Errorf("%s was kept", h)
 		}
@@ -259,5 +262,153 @@ func TestSourceFilesWithUnsafeNamesAreDropped(t *testing.T) {
 	want := []string{"etc/apt/sources.list", "etc/apt/sources.list.d/ok-1.list", "etc/apt/sources.list.d/ok.sources"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+const classicMirror = "mirrors.service.networklayer.com"
+
+func TestAnOperatorHostListedByExactNameIsKeptEvenInIBMsServiceRange(t *testing.T) {
+	r := filter("ubuntu", "deb http://"+classicMirror+"/ubuntu noble main\n", classicMirror)
+	if r.Kept != 1 || len(r.Dropped) != 0 {
+		t.Fatalf("kept %d dropped %v", r.Kept, r.Dropped)
+	}
+	if got := fmt.Sprint(r.Pins[classicMirror]); got != "[161.26.0.7]" {
+		t.Errorf("the address the check used is not pinned: %v", r.Pins)
+	}
+	// every address a listed name gives, in 166.8.0.0/14 as well, is pinned.
+	r = filter("ubuntu", "deb http://mirror2.service.networklayer.com/ubuntu noble main\n", "mirror2.service.networklayer.com")
+	if r.Kept != 1 || len(r.Pins["mirror2.service.networklayer.com"]) != 2 {
+		t.Errorf("kept %d pins %v", r.Kept, r.Pins)
+	}
+	// a deb822 source goes the same way.
+	d := Filter("ubuntu", []string{classicMirror}, map[string][]byte{"etc/apt/sources.list.d/x.sources": []byte("Types: deb\nURIs: http://" + classicMirror + "/ubuntu\nSuites: noble\n")}, public)
+	if d.Kept != 1 || len(d.Pins) != 1 {
+		t.Errorf("deb822: kept %d pins %v", d.Kept, d.Pins)
+	}
+}
+
+func TestTheServiceRangeStaysRefusedForEveryoneNotListedByExactName(t *testing.T) {
+	line := "deb http://" + classicMirror + "/ubuntu noble main\n"
+	for name, operator := range map[string][]string{
+		"not listed":                     nil,
+		"another host listed":            {"mirror.corp.example"},
+		"a wildcard that covers it":      {"*.service.networklayer.com"},
+		"a wildcard of the parent":       {"*.networklayer.com"},
+		"a name that ends with it":       {"xmirrors.service.networklayer.com"},
+		"a name that it ends with":       {"service.networklayer.com"},
+		"the name with a longer ending":  {classicMirror + ".evil.example"},
+		"the name as a wildcard of self": {"*." + classicMirror},
+	} {
+		if r := filter("ubuntu", line, operator...); r.Kept != 0 || len(r.Pins) != 0 {
+			t.Errorf("%s: kept %d pins %v", name, r.Kept, r.Pins)
+		}
+	}
+	// a listed name allows only itself: its lookalikes and subdomains in the same range are still dropped.
+	for _, h := range []string{"xmirrors.service.networklayer.com", "a." + classicMirror, classicMirror + ".evil.example", "ibm.example"} {
+		if r := filter("ubuntu", "deb http://"+h+"/ubuntu noble main\n", classicMirror); r.Kept != 0 {
+			t.Errorf("%s was kept because %s is listed", h, classicMirror)
+		}
+	}
+}
+
+func TestADistributionHostInTheServiceRangeStaysRefusedWhateverTheOperatorLists(t *testing.T) {
+	into := resolver(map[string]string{"archive.ubuntu.com": "161.26.0.9", "deb.debian.org": "166.8.1.1"})
+	for _, c := range []struct{ system, host string }{{"ubuntu", "archive.ubuntu.com"}, {"debian", "deb.debian.org"}} {
+		r := Filter(c.system, []string{classicMirror}, map[string][]byte{"etc/apt/sources.list": []byte("deb http://" + c.host + "/x n m\n")}, into)
+		if r.Kept != 0 {
+			t.Errorf("%s was kept", c.host)
+		}
+	}
+}
+
+func TestAnOperatorHostIsNeverAllowedToReachMetadataLoopbackOrLinkLocal(t *testing.T) {
+	for _, h := range []string{"evil.example", "loop.example", "mixed.example"} {
+		if r := filter("ubuntu", "deb http://"+h+"/ubuntu noble main\n", h); r.Kept != 0 || len(r.Pins) != 0 {
+			t.Errorf("%s was kept: pins %v", h, r.Pins)
+		}
+	}
+	// an address in the service range is not allowed by naming it as the host, only a name is.
+	for _, ip := range []string{"161.26.0.7", "166.9.1.1"} {
+		if r := filter("ubuntu", "deb http://"+ip+"/ubuntu noble main\n", ip); r.Kept != 0 {
+			t.Errorf("%s was kept as an address literal", ip)
+		}
+	}
+}
+
+func TestAListedHostIsResolvedOnceAndPinnedSoARebindCannotChangeIt(t *testing.T) {
+	calls := 0
+	rebind := func(h string) ([]net.IP, error) {
+		calls++
+		if calls == 1 {
+			return []net.IP{net.ParseIP("161.26.0.7")}, nil
+		}
+		return []net.IP{net.ParseIP("169.254.169.254")}, nil
+	}
+	list := "deb http://" + classicMirror + "/ubuntu noble main\ndeb http://" + classicMirror + "/ubuntu noble-updates main\n"
+	r := Filter("ubuntu", []string{classicMirror}, map[string][]byte{"etc/apt/sources.list": []byte(list), "etc/apt/sources.list.d/a.sources": []byte("Types: deb\nURIs: http://" + classicMirror + "/ubuntu\nSuites: noble\n")}, rebind)
+	if calls != 1 {
+		t.Errorf("the host was resolved %d times in one check; a second answer could differ from the one that passed", calls)
+	}
+	if r.Kept != 3 || fmt.Sprint(r.Pins[classicMirror]) != "[161.26.0.7]" {
+		t.Errorf("kept %d pins %v", r.Kept, r.Pins)
+	}
+}
+
+func TestOnlyHostsThatNeededTheExemptionArePinned(t *testing.T) {
+	r := filter("ubuntu", "deb http://mirror.corp.example/u n m\ndeb http://archive.ubuntu.com/ubuntu n m\ndeb http://split.example/x n m\n", "mirror.corp.example", "split.example")
+	if len(r.Pins) != 1 || fmt.Sprint(r.Pins["split.example"]) != "[161.26.0.7 91.189.91.82]" {
+		t.Errorf("pins %v", r.Pins)
+	}
+}
+
+func TestARefusalNamesOnlyTheGuestsHostAndNoAddressOrRange(t *testing.T) {
+	r := filter("ubuntu", "deb http://ibm.example/ubuntu noble main\ndeb http://evil.example/x n m\ndeb http://"+classicMirror+"/u n m\n", "evil.example")
+	all := strings.Join(r.Dropped, ",")
+	for _, leak := range []string{"161.", "166.", "169.254", "127.0", "service range", "resolve"} {
+		if strings.Contains(all, leak) {
+			t.Errorf("%q in the dropped list: %s", leak, all)
+		}
+	}
+	if all != "evil.example,ibm.example,mirrors.service.networklayer.com" {
+		t.Errorf("dropped %s", all)
+	}
+}
+
+func TestPinEnvIsOneWordPerHostWithOnlyAddresses(t *testing.T) {
+	got := PinEnv(map[string][]net.IP{"b.example": {net.ParseIP("161.26.0.7")}, "a.example": {net.ParseIP("166.9.1.1"), net.ParseIP("91.189.91.82")}})
+	if got != "a.example=166.9.1.1,91.189.91.82 b.example=161.26.0.7" {
+		t.Errorf("%q", got)
+	}
+	if PinEnv(nil) != "" {
+		t.Error("no pins must give nothing")
+	}
+}
+
+func TestAnExemptHostInTheServiceRangeIsKeptOnlyOnTheDefaultPort(t *testing.T) {
+	for _, c := range []struct {
+		uri  string
+		kept int
+	}{
+		{"http://" + classicMirror + "/ubuntu", 1},
+		{"http://" + classicMirror + ":80/ubuntu", 1},
+		{"https://" + classicMirror + "/ubuntu", 1},
+		{"https://" + classicMirror + ":443/ubuntu", 1},
+		{"http://" + classicMirror + ":22/ubuntu", 0},
+		{"http://" + classicMirror + ":8443/ubuntu", 0},
+		{"http://" + classicMirror + ":443/ubuntu", 0},
+		{"https://" + classicMirror + ":80/ubuntu", 0},
+		{"https://" + classicMirror + ":8443/ubuntu", 0},
+	} {
+		r := filter("ubuntu", "deb "+c.uri+" noble main\n", classicMirror)
+		if r.Kept != c.kept {
+			t.Errorf("%s: kept %d, want %d", c.uri, r.Kept, c.kept)
+		}
+		if c.kept == 0 && (strings.Join(r.Dropped, ",") != classicMirror || len(r.Pins) != 0) {
+			t.Errorf("%s: dropped %v pins %v; a refusal must name only the host", c.uri, r.Dropped, r.Pins)
+		}
+	}
+	// a host that is not in the service range keeps its own port rule: any port, as before.
+	if r := filter("ubuntu", "deb http://mirror.corp.example:8080/u n m\n", "mirror.corp.example"); r.Kept != 1 {
+		t.Error("a port on an ordinary operator mirror was refused")
 	}
 }

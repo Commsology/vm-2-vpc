@@ -7,15 +7,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestnet"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestos"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/reader"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/source"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestnet"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestos"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/reader"
+	"github.com/neil1taylor/vm-2-vpc/internal/source"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 const (
@@ -46,7 +46,7 @@ func (e *Engine) Move(ctx context.Context, p plan.Plan, opts Options) (store.Rec
 	switch p.SourceKind() {
 	case plan.SourceVeeam:
 		r.sd = restoreSteps
-	case plan.SourceOVA:
+	case plan.SourceOVA, plan.SourceImage:
 		r.sd = ovaSteps
 	case plan.SourceHyperV:
 		r.sd = hypervSteps
@@ -87,10 +87,16 @@ func (e *Engine) conclude(ctx context.Context, r *run, p plan.Plan, runErr error
 	// a warm move falls back on a cancel too once it has started to stop the source, so the source is not left off
 	fellBack := runErr != nil && (!cancelled && r.fallsBack(failedStep) || cancelled && r.stopStarted())
 	if fellBack {
+		if cancelled && r.agent() && r.agentSourceOff && !p.IsMachine() {
+			// a cancel seen after step 9 had ended: the confirmed final pass shut the source down before the cancel was seen (#916)
+			r.noteShutDownBeforeCancel(p)
+		}
 		if r.bareMetal() {
 			// the server is stopped, or deleted, before the source is powered on: two copies must never run at once. An OVA
 			// has no source to power on, and powerOnSource does nothing for it. A Hyper-V VM the tool stopped is started again
 			// whichever step failed, once the server is stopped or deleted.
+			// a Classic server's disks come off the worker, and its agent stops, while it is still in rescue
+			r.dropClassic()
 			serverGone := r.keepBMServer(p, bmCouldRunGuest(failedStep))
 			r.powerOnSource(p)
 			serverGone()
@@ -473,6 +479,9 @@ func (r *run) checkPlanBody(p plan.Plan) error {
 		return err
 	}
 	if err := r.checkBootMinimum(p); err != nil {
+		return err
+	}
+	if err := r.checkVolumeProfiles(p); err != nil {
 		return err
 	}
 	if err := r.checkNamesFree(p); err != nil {
@@ -917,7 +926,7 @@ func (r *run) netFix(bootDev, root string) (guestnet.Result, error) {
 	nics := append([]plan.NIC(nil), r.rec.Plan.VM.NICs...)
 	// a backup, an OVA and a Hyper-V VM carry no MAC addresses: the guest's network files are read and rewritten without them
 	classicPlan := r.rec.Plan
-	veeam := r.rec.Plan.Kind == plan.SourceVeeam || r.rec.Plan.Kind == plan.SourceOVA || r.rec.Plan.Kind == plan.SourceHyperV
+	veeam := r.rec.Plan.Kind == plan.SourceVeeam || r.rec.Plan.IsFile() || r.rec.Plan.Kind == plan.SourceHyperV
 	r.mu.Unlock()
 	var in guestnet.Input
 	if !veeam {

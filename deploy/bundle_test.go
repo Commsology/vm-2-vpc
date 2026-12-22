@@ -27,7 +27,7 @@ func elfHeader(machine byte) []byte {
 func bundleTree(t *testing.T, v2vd, v2v []byte) string {
 	t.Helper()
 	root := t.TempDir()
-	for _, f := range []string{"install.sh", "check-tagging.sh", "v2vd.service", "worker-image/build.sh", "worker-image/build.yaml.tftpl"} {
+	for _, f := range []string{"install.sh", "check-tagging.sh", "v2vd.service", "worker-image/build.sh", "worker-image/build.yaml.tftpl", "p2v-boot/build.sh", "p2v-boot/v2v-p2v", "p2v-boot/v2v-p2v-setup", "p2v-boot/v2v-p2v-setup.service"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -104,7 +104,7 @@ func TestBundleHoldsEverythingWithChecksums(t *testing.T) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	want := []string{"SHA256SUMS", "check-tagging.sh", "install.sh", "v2v", "v2vd", "v2vd.service", "worker-image/build.sh", "worker-image/build.yaml.tftpl"}
+	want := []string{"SHA256SUMS", "check-tagging.sh", "install.sh", "p2v-boot/build.sh", "p2v-boot/v2v-p2v", "p2v-boot/v2v-p2v-setup", "p2v-boot/v2v-p2v-setup.service", "v2v", "v2vd", "v2vd.service", "worker-image/build.sh", "worker-image/build.yaml.tftpl"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("the archive holds %v, want %v", names, want)
 	}

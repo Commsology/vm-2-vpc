@@ -7,7 +7,7 @@ import { HelpedField } from '../../components/FieldHelp';
 import { bitlockerSuspendWarning } from '../../fieldHelp';
 import LoadError from '../../components/LoadError';
 import { gib } from '../../format';
-import { addressOf, dropPlan, needsReason, refusalsOfError, tagsOf, type Firmware, type StepProps } from './flow';
+import { addressOf, dropPlan, isKVM, needsReason, refusalsOfError, tagsOf, type Firmware, type StepProps } from './flow';
 import { BareMetalChoices, TargetChoice, bareMetalRequest, driveList, isBareMetal, useBareMetalProfiles } from './BareMetal';
 import { classicNotes, onceEach } from './checkPlan';
 import { Notices, Refusals } from './Notices';
@@ -22,7 +22,7 @@ const whole = (v: string) => {
 
 /** The request v2vd proposes a plan from. A vSphere request has no firmware, restore point or boot disk, a Veeam request has no warm, and an OVA request has the link and checksum. */
 function requestOf(flow: StepProps['flow']): ProposeRequest {
-  const req: ProposeRequest = { vm: flow.source === 'ova' ? undefined : flow.vm, source: flow.source, subnet: flow.subnetId, region: flow.region };
+  const req: ProposeRequest = { vm: flow.source === 'ova' || flow.source === 'image' || (isKVM(flow.source) && (flow.source === 'physical' || !(flow.kvmHost ?? '').trim())) ? undefined : flow.vm, source: flow.source, subnet: flow.subnetId, region: flow.region };
   if (flow.sourceName) req.sourceName = flow.sourceName;
   const ip = addressOf(flow);
   // with no address the subnet chooses one
@@ -31,6 +31,7 @@ function requestOf(flow: StepProps['flow']): ProposeRequest {
   if (flow.licence === 'keep') req.licence = 'keep';
   if (flow.acceptDoubleCharge) req.acceptDoubleCharge = true;
   if (flow.workerSameGroups === false && flow.workerSecurityGroups.length > 0) req.workerSecurityGroups = flow.workerSecurityGroups;
+  if ((flow.workerSubnet ?? '').trim()) req.workerSubnet = flow.workerSubnet!.trim();
   const tags = tagsOf(flow.tags ?? '');
   if (tags.length > 0) req.tags = tags;
   if (isBareMetal(flow)) Object.assign(req, bareMetalRequest(flow));
@@ -56,6 +57,30 @@ function requestOf(flow: StepProps['flow']): ProposeRequest {
     if (flow.acceptNetworkStorageLeft) req.acceptNetworkStorageLeft = true;
     // a warm Classic plan is an agent plan: an agent on the running server copies its disks
     if (flow.warm) req.warm = true;
+    return req;
+  }
+  if (isKVM(flow.source)) {
+    req.image = (flow.ovaUrl ?? '').trim();
+    if ((flow.ovaSha256 ?? '').trim()) req.sha256 = flow.ovaSha256!.trim().toLowerCase();
+    req.stockImage = (flow.imageStock ?? '').trim();
+    if ((flow.imageProfile ?? '').trim()) req.profile = flow.imageProfile!.trim();
+    if (flow.source === 'physical' && flow.bootDisk.trim()) req.bootDisk = flow.bootDisk.trim();
+    if ((flow.kvmHost ?? '').trim()) {
+      req.kvmHost = flow.kvmHost!.trim();
+      if (flow.source !== 'physical' && flow.stopSource) req.stopSource = true;
+      if (flow.source !== 'physical' && flow.stopSource && flow.allowTurnOff) req.allowTurnOff = true;
+    } else {
+      req.kvmConfig = flow.kvmConfig;
+    }
+    return req;
+  }
+  if (flow.source === 'image') {
+    req.image = (flow.ovaUrl ?? '').trim();
+    if ((flow.imageFormat ?? '').trim()) req.imageFormat = flow.imageFormat!.trim();
+    if ((flow.ovaSha256 ?? '').trim()) req.sha256 = flow.ovaSha256!.trim().toLowerCase();
+    req.stockImage = (flow.imageStock ?? '').trim();
+    req.profile = (flow.imageProfile ?? '').trim();
+    req.firmware = flow.firmware === 'efi' ? 'efi' : 'bios';
     return req;
   }
   if (flow.source === 'ova') {
@@ -85,9 +110,10 @@ export default function Proposal({ flow, update }: StepProps) {
   const plan = flow.plan;
   const veeam = flow.source === 'veeam';
   const ova = flow.source === 'ova';
-  // a plan is proposed from a chosen VM or machine, or from an OVA link; a saved plan opened from the Plans page has neither
-  const canPropose = ova || !!flow.vm;
-  const linkMissing = ova && !(flow.ovaUrl ?? '').trim();
+  const image = flow.source === 'image' || isKVM(flow.source);
+  // a plan is proposed from a chosen VM or machine, or from an OVA or disk image link; a saved plan opened from the Plans page has neither
+  const canPropose = ova || image || !!flow.vm;
+  const linkMissing = (ova || image) && !(flow.ovaUrl ?? '').trim();
   const status = flow.restorePointStatus;
   const reasonMissing = veeam && needsReason(status) && !flow.malwareReason.trim();
   const bareMetal = isBareMetal(flow);
@@ -110,10 +136,13 @@ export default function Proposal({ flow, update }: StepProps) {
 
   // the key list is needed before the plan exists, so the key can go with the request
   const region = plan?.target.region ?? flow.region;
+  // a Veeam backup's family is all VBR says, so its plan offers the images of that family, one for each system and version
+  const family = (plan?.guest.family ?? '').toLowerCase();
+  const fitFamily = veeam && (family === 'linux' || family === 'windows') ? family : undefined;
   useEffect(() => {
     if (!region) return;
     let live = true;
-    Promise.all([api.profiles(region), api.images(region), api.keys(region)]).then(
+    Promise.all([api.profiles(region), api.images(region, fitFamily), api.keys(region)]).then(
       ([p, i, k]) => {
         if (!live) return;
         setProfiles(p);
@@ -125,7 +154,7 @@ export default function Proposal({ flow, update }: StepProps) {
     return () => {
       live = false;
     };
-  }, [region, attempt]);
+  }, [region, fitFamily, attempt]);
 
   useEffect(() => {
     let live = true;
@@ -206,7 +235,7 @@ export default function Proposal({ flow, update }: StepProps) {
           <RadioButton id="mode-cold" value="cold" labelText="Cold" />
           <RadioButton id="mode-warm" value="warm" labelText="Warm" />
         </RadioButtonGroup>
-      ) : flow.source === 'hyperv' || flow.source === 'ocpv' ? null : ova ? (
+      ) : flow.source === 'hyperv' || flow.source === 'ocpv' || image ? null : ova ? (
         <TextInput
           id="boot-disk"
           labelText="Boot disk"
@@ -336,7 +365,7 @@ export default function Proposal({ flow, update }: StepProps) {
           kind="info"
           lowContrast
           hideCloseButton
-          title="Type the OVA link again"
+          title={image ? 'Type the disk image link again' : 'Type the OVA link again'}
           subtitle="The page does not keep the link once v2vd has the plan, because its query string can be a signature. Go back to the first step and type it again to propose a new plan."
         />
       )}
@@ -420,7 +449,12 @@ export default function Proposal({ flow, update }: StepProps) {
                 </Select>
               </HelpedField>
               <HelpedField field="stockImage">
-                <Select id="stock-image" labelText="Stock image" value={plan.target.stockImage} onChange={(e) => setTarget({ stockImage: e.target.value })}>
+                <Select
+                  id="stock-image"
+                  labelText="Stock image"
+                  helperText={veeam ? "VBR says only whether the backup holds Windows or Linux, so these are the images of that family, one for each system and version. Choose the image of the guest's own system and version." : undefined}
+                  value={plan.target.stockImage}
+                  onChange={(e) => setTarget({ stockImage: e.target.value })}>
                   {stockImages.map((n) => (
                     <SelectItem key={n} value={n} text={n} />
                   ))}

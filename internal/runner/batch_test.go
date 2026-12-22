@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/batch"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/batch"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 func chk(wave int, p plan.Plan) batch.Checked {
@@ -46,14 +46,17 @@ func entryState(t *testing.T, r *Runner, batchID string, index int) EntryView {
 
 func waitEntry(t *testing.T, r *Runner, batchID string, index int, state string) EntryView {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	ends := testEnds(t)
 	for {
-		if e := entryState(t, r, batchID, index); e.State == state {
+		e := entryState(t, r, batchID, index)
+		if e.State == state {
 			return e
-		} else if time.Now().After(deadline) {
-			t.Fatalf("entry %d: want state %s, have %+v", index, state, e)
 		}
-		time.Sleep(time.Millisecond)
+		select {
+		case <-ends:
+			t.Fatalf("entry %d: want state %s, have %+v", index, state, e)
+		case <-time.After(time.Millisecond):
+		}
 	}
 }
 

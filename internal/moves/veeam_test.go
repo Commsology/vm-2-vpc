@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/engine"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/source"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vbr"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/engine"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/source"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vbr"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 const secretVBR = "s3cr3t-vbr-password"
@@ -605,6 +605,58 @@ func TestProposeVeeamRefusesOnlyWhenNoImageCanBeChosen(t *testing.T) {
 	}
 }
 
+// VBR reports only whether a backup holds Windows or Linux, not the version, so the default stock image can be of
+// another version than the guest (#731). Every Veeam plan that picks the image says so, names the image it took, and
+// lists the other versions the region has so the operator can choose one with --stock-image.
+func TestProposeVeeamDefaultImageWarnsAndNamesTheChoices(t *testing.T) {
+	images := []vpc.Image{
+		{Name: "ibm-ubuntu-22-04-5-minimal-amd64-1"}, {Name: "ibm-ubuntu-24-04-3-minimal-amd64-2"}, {Name: "ibm-ubuntu-26-04-1-minimal-amd64-1"},
+		{Name: "ibm-redhat-9-6-minimal-amd64-3"},
+		{Name: "ibm-windows-server-2022-full-standard-amd64-43"}, {Name: "ibm-windows-server-2025-full-standard-amd64-19"},
+		{Name: "ibm-windows-server-2025-full-standard-amd64-18"}, {Name: "ibm-windows-server-2019-core-amd64-9"},
+		{Name: "ibm-windows-server-2022-full-byol-amd64-5"}, {Name: "ibm-windows-server-2022-full-sql-amd64-5"},
+	}
+	for _, tc := range []struct {
+		family, assumed string
+		listed, absent  []string
+	}{
+		{"Linux", "ibm-ubuntu-26-04-1-minimal-amd64-1",
+			[]string{"ibm-ubuntu-22-04-5-minimal-amd64-1", "ibm-ubuntu-24-04-3-minimal-amd64-2", "ibm-redhat-9-6-minimal-amd64-3"}, nil},
+		{"Windows", "ibm-windows-server-2025-full-standard-amd64-19",
+			[]string{"ibm-windows-server-2022-full-standard-amd64-43", "ibm-windows-server-2019-core-amd64-9"},
+			[]string{"byol", "sql", "amd64-18", "ubuntu"}},
+	} {
+		vh := newVeeamHarness(t)
+		vh.backup.rps[0].GuestOSFamily = tc.family
+		vh.vpc.images = images
+		req := veeamRequest()
+		req.StockImage = ""
+		p, warns, err := vh.deps().Propose(context.Background(), req)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.family, err)
+		}
+		var msg string
+		for _, m := range warns {
+			if m.Code == "plan-veeam-stock-image-assumed" {
+				msg = m.Message
+			}
+		}
+		if p.Target.StockImage != tc.assumed || !strings.Contains(msg, tc.assumed) {
+			t.Fatalf("%s: image %q, warning %q", tc.family, p.Target.StockImage, msg)
+		}
+		for _, w := range tc.listed {
+			if !strings.Contains(msg, w) {
+				t.Fatalf("%s: warning does not list %s: %q", tc.family, w, msg)
+			}
+		}
+		for _, w := range tc.absent {
+			if strings.Contains(msg, w) {
+				t.Fatalf("%s: warning lists %s: %q", tc.family, w, msg)
+			}
+		}
+	}
+}
+
 // The plan holds the firmware the operator gave, refuses an EFI backup on a second-generation profile, and warns when
 // it does not know (#140).
 func TestProposeVeeamFirmware(t *testing.T) {
@@ -712,5 +764,93 @@ func TestProposeVeeamPutsTheRequestsSSHKeyOnTheNewServer(t *testing.T) {
 	p, _, err := vh.deps().Propose(context.Background(), req)
 	if err != nil || p.Target.SSHKey != "ops-rsa" {
 		t.Fatalf("ssh key %q %v", p.Target.SSHKey, err)
+	}
+}
+
+// VBR reports guest family Unknown for some backups (Hyper-V Linux guests, #739). The reader names the family; the plan
+// takes it and warns that it was not checked against the backup.
+func TestProposeVeeamTakesTheGuestFamilyTheReaderNamesWhenVBRDoesNotKnow(t *testing.T) {
+	for _, tc := range []struct{ reported, given, want string }{
+		{"Unknown", "linux", "linux"}, {"", "Linux", "linux"}, {"Unknown", "windows", "windows"},
+	} {
+		vh := newVeeamHarness(t)
+		vh.backup.rps[0].GuestOSFamily = tc.reported
+		vh.vpc.images = []vpc.Image{{Name: "ibm-ubuntu-24-04-3-minimal-amd64-2"}, {Name: "ibm-windows-server-2022-full-standard-amd64-43"}, {Name: "ibm-ubuntu-24-04-3-minimal-amd64-2"}}
+		req := veeamRequest()
+		req.StockImage = ""
+		req.GuestFamily = tc.given
+		p, warns, err := vh.deps().Propose(context.Background(), req)
+		if err != nil {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+		if p.Guest.Family != tc.want || (tc.want == "windows") != strings.Contains(p.Target.StockImage, "windows") {
+			t.Fatalf("%+v: family %q image %q", tc, p.Guest.Family, p.Target.StockImage)
+		}
+		found := false
+		for _, m := range warns {
+			found = found || m.Code == "plan-veeam-guest-family-named"
+		}
+		if !found {
+			t.Fatalf("%+v: no warning that the family was not checked: %v", tc, warns)
+		}
+	}
+}
+
+func TestProposeVeeamRefusesAnUnknownFamilyWithoutOneFromTheReader(t *testing.T) {
+	vh := newVeeamHarness(t)
+	vh.backup.rps[0].GuestOSFamily = "Unknown"
+	_, _, err := vh.deps().Propose(context.Background(), veeamRequest())
+	if help.CodeOf(err) != "plan-veeam-guest-family-unknown" || !strings.Contains(err.Error(), "--guest-family") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestProposeVeeamGuestFamilyThatDiffersFromWhatVBRReportsIsRefused(t *testing.T) {
+	vh := newVeeamHarness(t)
+	req := veeamRequest()
+	req.GuestFamily = "windows"
+	_, _, err := vh.deps().Propose(context.Background(), req)
+	if help.CodeOf(err) != "plan-veeam-guest-family-differs" {
+		t.Fatalf("err = %v", err)
+	}
+	req.GuestFamily = "linux"
+	_, warns, err := vh.deps().Propose(context.Background(), req)
+	if err != nil {
+		t.Fatalf("same as VBR: %v", err)
+	}
+	for _, m := range warns {
+		if m.Code == "plan-veeam-guest-family-named" {
+			t.Fatalf("VBR reported the family, so nothing is unchecked: %v", warns)
+		}
+	}
+}
+
+func TestProposeVeeamRefusesAGuestFamilyThatIsNeitherLinuxNorWindows(t *testing.T) {
+	req := veeamRequest()
+	req.GuestFamily = "solaris"
+	if _, _, err := newVeeamHarness(t).deps().Propose(context.Background(), req); help.CodeOf(err) != "plan-guest-family-invalid" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestProposeVSphereRefusesAGuestFamily(t *testing.T) {
+	req := proposeRequest()
+	req.GuestFamily = "linux"
+	if _, _, err := newHarness(t).deps().Propose(context.Background(), req); help.CodeOf(err) != "plan-guest-family-veeam-only" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A restore point with no disk to restore is refused before the boot disk is looked at, so --boot-disk largest does
+// not get "no restorable disk named largest" (#746).
+func TestProposeVeeamRefusesARestorePointWithNoRestorableDisk(t *testing.T) {
+	vh := newVeeamHarness(t)
+	vh.backup.disks = nil
+	for _, boot := range []string{"", "largest"} {
+		req := ProposeRequest{Source: plan.SourceVeeam, VM: "web01", Subnet: "sn-1", Profile: "bx2-2x8", BootDisk: boot}
+		_, _, err := vh.deps().Propose(context.Background(), req)
+		if help.CodeOf(err) != "veeam-no-restorable-disk" || !strings.Contains(err.Error(), "web01") {
+			t.Fatalf("boot-disk %q: %v", boot, err)
+		}
 	}
 }

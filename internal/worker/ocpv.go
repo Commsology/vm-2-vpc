@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/ova"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/ova"
 )
 
 // OCPVDisk is one disk of an OpenShift Virtualization VM's export and the worker device its volume is.

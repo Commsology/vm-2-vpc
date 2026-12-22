@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vsphere"
+	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/reader"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/reader"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // ---- fake bare metal VPC calls ----
@@ -279,13 +279,23 @@ type fakeBMWorker struct {
 	// drivesErr is what CheckDrives says until onCheckDrives runs
 	drivesErr     error
 	onCheckDrives func()
+	// drivesFn, when set, is CheckDrives' answer instead of drivesErr
+	drivesFn func() error
+	// readerHang, when set and true, makes every reader run on without end, as a read of a lost server's drive does (the worker's block
+	// device has no request timeout); onHang runs at the first status read of a hung reader
+	readerHang func() bool
+	onHang     func()
 	// differ is what a compare reader reports as differing bytes
-	differ   int64
-	pkgs     []worker.DriverPackage
-	starts   []worker.BMServer
-	keys     [][]byte
-	agents   [][]byte
-	attached []map[string]worker.Device
+	differ int64
+	pkgs   []worker.DriverPackage
+	// uefiPkgs are what FetchUEFIPackages returns, uefiAsked the package names it was given, uefiErr its error
+	uefiPkgs  []worker.DriverPackage
+	uefiAsked []string
+	uefiErr   error
+	starts    []worker.BMServer
+	keys      [][]byte
+	agents    [][]byte
+	attached  []map[string]worker.Device
 	// attachedTo is the server each AttachDrives call was given
 	attachedTo []worker.BMServer
 	fixes      []worker.GuestFix
@@ -386,6 +396,12 @@ func (f *fakeBMWorker) CheckDrives(ctx context.Context, srv worker.BMServer) err
 	if hook != nil {
 		hook()
 	}
+	f.mu.Lock()
+	fn := f.drivesFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn()
+	}
 	return err
 }
 
@@ -445,6 +461,20 @@ func (f *fakeBMWorker) FetchDriverPackages(ctx context.Context, devs []string, r
 	return f.pkgs, nil
 }
 
+func (f *fakeBMWorker) FetchUEFIPackages(ctx context.Context, devs []string, root string, facts worker.BareMetalFacts, pkgs []string, src worker.PackageSources) ([]worker.DriverPackage, error) {
+	if err := f.w.log("FetchUEFIPackages"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	f.uefiAsked = append([]string{}, pkgs...)
+	f.mu.Unlock()
+	return f.uefiPkgs, f.uefiErr
+}
+
+func (f *fakeBMWorker) WriteHeadConvertingToUEFI(ctx context.Context, srv worker.BMServer) error {
+	return f.w.log("UEFIHead")
+}
+
 // StartReader logs a compare reader as StartCompare, since it writes nothing.
 func (f *fakeBMWorker) StartReader(ctx context.Context, j reader.Job) error {
 	call := "StartReader"
@@ -486,6 +516,16 @@ func (f *fakeBMWorker) ReaderStatus(ctx context.Context, device string) (reader.
 	if msg := f.readerErr[device]; msg != "" {
 		delete(f.running, device)
 		st.Err = msg
+		return st, nil
+	}
+	if f.readerHang != nil && f.readerHang() {
+		if f.onHang != nil {
+			hook := f.onHang
+			f.onHang = nil
+			f.mu.Unlock()
+			hook()
+			f.mu.Lock()
+		}
 		return st, nil
 	}
 	// each reader runs at its first poll and is done at the next, so a cancel is seen while it runs

@@ -1,4 +1,4 @@
-// Package guestcutover stops the source of a Linux warm move (spec docs/specs/2026-12-04-warm-agent.md, section 7.1 steps 3
+// Package guestcutover stops the source of a Linux warm move (the warm-agent spec, section 7.1 steps 3
 // to 5): it fences the source, runs the plan's hook, freezes every filesystem, makes the final pass, powers the source off
 // once the worker has confirmed the final pass, and thaws and unfences it if the worker does not confirm in time. Everything
 // that needs the kernel sits behind an interface; the Linux implementations are in the files ending _linux.go.
@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
 )
 
 // Mount is one filesystem to freeze.

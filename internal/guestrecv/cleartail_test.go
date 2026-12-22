@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcopy"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
 )
 
 const sector = 512
@@ -18,6 +18,12 @@ const sector = 512
 // copyDisks runs the agent's first copy of the given source disks (disk n goes to volume n) through the receiver, stops the
 // receiver as the engine does after the final pass, and returns what the volumes hold.
 func copyDisks(t *testing.T, srcs [][]byte, vols [][]byte, jobs []DiskJob) [][]byte {
+	t.Helper()
+	return copyDisksKeepingTails(t, srcs, vols, jobs, false)
+}
+
+// copyDisksKeepingTails is copyDisks for a receiver started with the job's KeepTails set as given.
+func copyDisksKeepingTails(t *testing.T, srcs [][]byte, vols [][]byte, jobs []DiskJob, keepTails bool) [][]byte {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "gr")
 	if err != nil {
@@ -35,7 +41,9 @@ func copyDisks(t *testing.T, srcs [][]byte, vols [][]byte, jobs []DiskJob) [][]b
 	t.Cleanup(cancel)
 	run := filepath.Join(dir, "run")
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, Job{MoveID: "m-9", Addr: "127.0.0.1:0", Dir: run, Disks: jobs}) }()
+	go func() {
+		done <- Run(ctx, Job{MoveID: "m-9", Addr: "127.0.0.1:0", Dir: run, Disks: jobs, KeepTails: keepTails})
+	}()
 	cl := NewClient(run)
 	info, err := cl.WaitUp(ctx, 5*time.Second)
 	if err != nil {
@@ -154,5 +162,22 @@ func TestAReceiverThatRehashesDoesNotZeroTheEndsOfTheVolumes(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(p); !bytes.Equal(after, vol) {
 		t.Fatal("the receiver zeroed data the lost worker had confirmed")
+	}
+}
+
+// A bare metal server's drive is hundreds of gigabytes: the engine discards what lies after the disk before the copy, and the
+// receiver leaves it alone at the stop, so the stop does not write a drive through the worker.
+func TestAReceiverStartedToKeepTailsLeavesWhatLiesAfterTheDiskAlone(t *testing.T) {
+	const B = guestlink.BlockSize
+	planned := 40 * B
+	src := make([]byte, planned)
+	rand.New(rand.NewSource(2)).Read(src)
+	drive := stale(80 * B)
+	got := copyDisksKeepingTails(t, [][]byte{src}, [][]byte{drive}, []DiskJob{{Size: uint64(planned)}}, true)[0]
+	if !bytes.Equal(got[:planned], src) {
+		t.Fatal("the written bytes differ from the source disk")
+	}
+	if !bytes.Equal(got[planned:], drive[planned:]) {
+		t.Fatal("what lies after the disk was written")
 	}
 }

@@ -5,8 +5,9 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // The calls below are the whole of what the tool does to a Classic server (spec 5.1 item 3, D229): stop it, start it, start
@@ -73,8 +74,10 @@ func (c *Client) EndRescue(ctx context.Context, kind Kind, id int) error {
 	return c.act(ctx, http.MethodGet, kind, id, callEndRescue)
 }
 
-// RootPassword reads the root password Classic records for the server, which the rescue system accepts (finding S-503). The
-// caller holds it in memory only and clears it after use. It is never in an error.
+// RootPassword reads the password Classic records for the server's administrator: root, which the rescue system accepts
+// (finding S-503), or Administrator on a Windows server, which the engine uses once for the push of the agent (D428). A
+// server lists the one for its own system; root wins if both are listed. The caller holds it in memory only and clears it
+// after use. It is never in an error.
 func (c *Client) RootPassword(ctx context.Context, kind Kind, id int) ([]byte, error) {
 	var os struct {
 		Passwords []struct {
@@ -86,10 +89,18 @@ func (c *Client) RootPassword(ctx context.Context, kind Kind, id int) ([]byte, e
 	if err := c.get(ctx, path, url.Values{"objectMask": {"mask[passwords[username,password]]"}}, &os); err != nil {
 		return nil, err
 	}
+	var admin string
 	for _, p := range os.Passwords {
-		if p.Username == "root" && p.Password != "" {
+		switch {
+		case p.Password == "":
+		case p.Username == "root":
 			return []byte(p.Password), nil
+		case strings.EqualFold(p.Username, "administrator") && admin == "":
+			admin = p.Password
 		}
+	}
+	if admin != "" {
+		return []byte(admin), nil
 	}
 	return nil, help.Errorf("classic-no-root-password", id)
 }

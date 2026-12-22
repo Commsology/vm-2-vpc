@@ -16,7 +16,7 @@ test('shows the code, the kind and the text of the entry the API answers', async
   expect(screen.getByText('refusal')).toBeTruthy();
   expect(screen.getByText('the plan names no subnet')).toBeTruthy();
   expect(fake.called('GET', '/help/plan-no-subnet')).toHaveLength(1);
-  expect(document.title).toBe('Help: plan-no-subnet – vSphere to VPC');
+  expect(document.title).toBe('Help: plan-no-subnet – VM to VPC');
 });
 
 test('shows each value an entry takes as an ellipsis, so no Go format verb reaches the reader', () => {

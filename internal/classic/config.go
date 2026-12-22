@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/settings"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/settings"
 )
 
 // DefaultURL is the public address of the Classic REST API.

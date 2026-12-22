@@ -42,11 +42,14 @@ type DiskState struct {
 // State is everything the agent keeps between runs. A restarted agent resumes the session's files at Position with these
 // stamps, so what it marked before it stopped is not lost.
 type State struct {
-	Gen         byte         `json:"gen"`
-	ClosedUpTo  int64        `json:"closed_up_to"`
-	Position    Position     `json:"position"`
-	Baseline    Losses       `json:"baseline"`
-	Lost        bool         `json:"lost,omitempty"` // events were lost while the agent was away; the next pass compares
+	Gen        byte     `json:"gen"`
+	ClosedUpTo int64    `json:"closed_up_to"`
+	Position   Position `json:"position"`
+	Baseline   Losses   `json:"baseline"`
+	Lost       bool     `json:"lost,omitempty"` // events were lost while the agent was away; the next pass compares
+	// Confirmed is the generation of the last pass the worker confirmed. An agent that restarts carries on from it, so it does
+	// not send every block ever marked (#644).
+	Confirmed   byte         `json:"confirmed,omitempty"`
 	Disks       []DiskState  `json:"disks"`
 	Checkpoints []Checkpoint `json:"usn,omitempty"`
 }

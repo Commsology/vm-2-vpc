@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 const goodInfo = `{"virtual-size": 1073741824, "filename": "/mnt/v2v-scratch/disks/web01-disk1.vmdk", "format": "vmdk",

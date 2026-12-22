@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vsphere"
+	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/reader"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/reader"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // ---- a warm move onto a bare metal server: the warm move's source, clock and readers, the bare metal worker's drives ----
@@ -41,6 +41,14 @@ func (f *warmBMWorker) CheckDrives(ctx context.Context, srv worker.BMServer) err
 
 func (f *warmBMWorker) WriteHead(ctx context.Context, srv worker.BMServer) error {
 	return f.bm.WriteHead(ctx, srv)
+}
+
+func (f *warmBMWorker) WriteHeadConvertingToUEFI(ctx context.Context, srv worker.BMServer) error {
+	return f.bm.WriteHeadConvertingToUEFI(ctx, srv)
+}
+
+func (f *warmBMWorker) FetchUEFIPackages(ctx context.Context, devs []string, root string, facts worker.BareMetalFacts, pkgs []string, src worker.PackageSources) ([]worker.DriverPackage, error) {
+	return f.bm.FetchUEFIPackages(ctx, devs, root, facts, pkgs, src)
 }
 
 func (f *warmBMWorker) DiscardPast(ctx context.Context, srv worker.BMServer, disks []plan.Disk, bm []plan.BareMetalDisk) error {
@@ -295,6 +303,7 @@ func TestBareMetalWarmCancelAfterTheStopFallsBack(t *testing.T) {
 	}
 	serverGone(t, bw)
 	mustBefore(t, bw.world, "DeleteBareMetal", "PowerOn")
+	mustBefore(t, bw.world, "PowerOn", "WaitBareMetalGone")
 }
 
 // A server that fails its confirm step is stopped and kept, and only then is the VM powered on.
@@ -830,6 +839,8 @@ func (bw *bmWarmWorld) stopDuringReinitialize(t *testing.T, firstCopy bool, call
 	}
 	bw.src.onSnapshot = nil
 	ch := make(chan struct{})
+	// the gate is put up only when the restart is seen, so only a call made after that is held by it, and an earlier one, such
+	// as the call that first made the server, is not the one to wait for
 	restart := func() {
 		bw.wk.setReaderErr("bmd0", "nbd: connection lost")
 		bw.bw.mu.Lock()
@@ -847,17 +858,24 @@ func (bw *bmWarmWorld) stopDuringReinitialize(t *testing.T, firstCopy bool, call
 			restart()
 		}
 	}
-	before := bw.exactly(call)
-	go bw.runCtx(withDeadline(t), bmWarmPlan(), Options{})
-	deadline := time.Now().Add(10 * time.Second)
-	for bw.exactly(call) <= before || bw.block[call] == nil {
-		if time.Now().After(deadline) {
-			t.Fatalf("the move never reached %s in its reinitialize: %v", call, bw.calls)
-		}
-		time.Sleep(time.Millisecond)
+	// the move tells when it is held at the call; it is not looked for on a clock. If the move ends first, it never got there.
+	held := make(chan struct{})
+	var once sync.Once
+	bw.mu.Lock()
+	bw.onHeld = func(string) { once.Do(func() { close(held) }) }
+	bw.mu.Unlock()
+	ended := make(chan error, 1)
+	go func() {
+		_, err := bw.runCtx(withDeadline(t), bmWarmPlan(), Options{})
+		ended <- err
+	}()
+	// a call is logged and held by the gate under one lock, so once it is held the move is stopped there, with everything
+	// before the call saved
+	select {
+	case <-held:
+	case err := <-ended:
+		t.Fatalf("the move ended before it reached %s in its reinitialize: %v\n%v", call, err, bw.exactly(call))
 	}
-	// let the blocked call's own record be saved before the resume reads it
-	time.Sleep(20 * time.Millisecond)
 	bw.mu.Lock()
 	delete(bw.block, call)
 	bw.mu.Unlock()

@@ -9,11 +9,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestos"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestos"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // BareMetalLimit is how many bare metal servers VPC lets an account have in a region (spec 3.4, bm-account-limit).
@@ -515,10 +515,7 @@ func checkDriveSizes(p plan.Plan, pr vpc.BareMetalProfile) help.Refusals {
 // checkServerSSH refuses a plan whose server's security groups let no SSH in from the worker's subnet, the way the
 // worker reaches the server's drives (D118). When the rules cannot settle it, the plan gets a warning instead.
 func (d Deps) checkServerSSH(ctx context.Context, cloud VPC, bm bareMetalCloud, p plan.Plan) ([]help.Message, help.Refusals) {
-	workersAt := p.Target.Subnet
-	if sn := strings.TrimSpace(d.Getenv(WorkerSubnetSetting)); sn != "" {
-		workersAt = sn
-	}
+	workersAt := d.workerSubnetOf(p)
 	what := "the VPC's default security group"
 	if g := p.Target.SecurityGroups; len(g) > 0 {
 		what = "the server's security group " + strings.Join(g, " and ")

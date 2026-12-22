@@ -7,7 +7,8 @@
 # DEVS is the copied disks (boot disk first), ROOT the guest's chosen root or empty. PKGS is the packages, each name or
 # name@word, where the release must come from the source whose suite has the word (Debian's backports). KERNEL is the
 # kernel GRUB boots now and NIC_DRIVER is same-kernel or newer-kernel: under same-kernel no package of another kernel
-# version may be fetched; under newer-kernel a kernel newer than KERNEL must be among them.
+# version may be fetched; under newer-kernel a kernel newer than KERNEL must be among them. NIC_DRIVER uefi (the packages of
+# the BIOS to UEFI conversion, D358) needs no KERNEL and lets no kernel package be fetched.
 # apt works out what to fetch against the guest's own installed packages, so only what the guest lacks is fetched, and
 # recommended packages are not. MAX_BYTES caps the download (default 512 MiB), FETCH_SECONDS each apt call (default 1800).
 # Ubuntu's and Debian's public mirrors can be slow from a worker (0.15 to 0.35 MB/s measured), so when the guest's sources
@@ -18,6 +19,8 @@
 # only the download timed out.
 # The output is one line per package fetched, deb <file> <package> <version>, or one line fetch-failed <why>, with the
 # cache emptied (except the partial downloads of a download that timed out).
+# In mode uefi, when apt would add nothing and the guest's dpkg status shows every package installed, the output is one
+# line present <package> for each, and nothing is fetched (#860).
 DEVS="${DEVS:-}"
 ROOT="${ROOT:-}"
 PKGS="${PKGS:-}"
@@ -31,7 +34,7 @@ FETCH_SECONDS="${FETCH_SECONDS:-1800}"
 # keep_partial is set when only a download timed out.
 keep_partial=
 
-cleanup() { rm -r -f "$a"; }
+cleanup() { unpin_hosts; rm -r -f "$a"; }
 # guestfish -i launches the appliance itself, so a "run" line in its commands is an error; drop it for those calls.
 guestfish() {
   case " $* " in *" -i "*) sed '/^run$/d' | command guestfish "$@" ;; *) command guestfish "$@" ;; esac
@@ -72,9 +75,10 @@ mkdir -p "$CACHE"
 find "$CACHE" -mindepth 1 -maxdepth 1 ! -name partial -exec rm -r -f {} +
 mkdir -p "$a" "$CACHE/partial" || fail "could not make the worker's package cache"
 trap cleanup EXIT
+pin_hosts || fail "the address of a package mirror could not be fixed in the worker"
 
-case "$NIC_DRIVER" in same-kernel | newer-kernel) ;; *) fail "the driver step was given no nicDriver mode" ;; esac
-printf '%s\n' "$KERNEL" | grep -Eqx '[A-Za-z0-9._+-]+' || fail "the driver step was given no kernel version"
+case "$NIC_DRIVER" in same-kernel | newer-kernel | uefi) ;; *) fail "the driver step was given no nicDriver mode" ;; esac
+[ "$NIC_DRIVER" = uefi ] || printf '%s\n' "$KERNEL" | grep -Eqx '[A-Za-z0-9._+-]+' || fail "the driver step was given no kernel version"
 
 base64 -d | tar -xzf - -C "$a" --no-same-owner 2>/dev/null
 find "$a" -type l -delete
@@ -124,7 +128,7 @@ stage() {
     -o Dir::Etc::preferences=/dev/null -o "Dir::Etc::preferencesparts=$a/preferences.d" \
     -o "Dir::Cache=$a/cache" -o "Dir::Cache::archives=$CACHE/" -o "Dir::State::status=$a/status" -o Debug::NoLocking=1 \
     -o APT::Get::AllowUnauthenticated=false -o Acquire::AllowInsecureRepositories=false \
-    -o Acquire::AllowDowngradeToInsecureRepositories=false -o Acquire::Check-Valid-Until=true -o Acquire::http::AllowRedirect=false \
+    -o Acquire::AllowDowngradeToInsecureRepositories=false -o Acquire::Check-Valid-Until=true -o Acquire::http::AllowRedirect=false -o Acquire::https::AllowRedirect=false -o "Acquire::ForceIPv4=$force4" \
     -o APT::Install-Recommends=false -o APT::Install-Suggests=false
 
   timeout "$FETCH_SECONDS" apt-get "$@" -q update > /dev/null 2> "$a/apt.err" || fail_apt "apt could not read the package lists of the guest's sources"
@@ -176,7 +180,17 @@ stage() {
   fi
   plan=$(cat "$a/apt.out")
   files=$(printf '%s\n' "$plan" | awk '$1 ~ /^'"'"'/ && NF >= 3 { print $2, $3 }')
-  [ -n "$files" ] || fail "apt found nothing to add for$names"
+  if [ -z "$files" ]; then
+    # Nothing to add is the right answer for the boot loader packages when the guest has every one of them installed
+    # (#860); it is read from the guest's own dpkg status, and any other mode, or a package that is not installed, fails.
+    [ "$NIC_DRIVER" = uefi ] || fail "apt found nothing to add for$names"
+    for n in $names; do
+      awk -v n="$n" 'BEGIN { RS = ""; FS = "\n" } { p = ""; ok = 0; for (i = 1; i <= NF; i++) { if ($i == "Package: " n) p = n; if ($i == "Status: install ok installed") ok = 1 } if (p != "" && ok) { found = 1; exit } } END { exit !found }' "$a/status" ||
+        fail "apt found nothing to add for$names, and the guest does not have $n installed"
+    done
+    for n in $names; do echo "present $n"; done
+    exit 0
+  fi
   total=0
   newer=
   while read -r f sz; do
@@ -186,6 +200,9 @@ stage() {
     pkg=${f%%_*}
     # A package of a kernel version: the kernel image or its modules.
     v=$(printf '%s\n' "$pkg" | sed -n -E 's/^linux-(image|image-unsigned|modules|modules-extra)-([0-9][A-Za-z0-9.+-]*)$/\2/p')
+    if [ -n "$v" ] && [ "$NIC_DRIVER" = uefi ]; then
+      fail "the packages would add kernel $v, and the boot loader packages of biosToUefi: convert add none"
+    fi
     if [ -n "$v" ] && [ "$v" != "$KERNEL" ]; then
       if [ "$NIC_DRIVER" = same-kernel ]; then
         fail "the packages would add kernel $v, and nicDriver same-kernel keeps the guest on $KERNEL"

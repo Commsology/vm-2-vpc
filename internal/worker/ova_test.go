@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 const ovaURL = "https://s3.eu-de.example/bucket/web01.ova?X-Amz-Signature=SECRETSIG123&X-Amz-Expires=3600"

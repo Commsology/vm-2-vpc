@@ -1,6 +1,6 @@
 # Move a VM to an IBM Cloud VPC bare metal server with v2v
 
-Choose a bare metal server as the target of a vSphere, OVA, Hyper-V or OpenShift Virtualization move, set its IAM roles, and plan the move.
+Choose a bare metal server as the target of a vSphere, OVA, disk image, KVM, VirtualBox, physical machine, Hyper-V or OpenShift Virtualization move, set its IAM roles, and plan the move.
 
 ![A move to a bare metal server writes the guest onto its local drives. The worker reads each disk from the source. The worker writes the disks onto the bare metal server's drives. The control server plans, orders the server and starts it from the drives.](images/bare-metal.drawio.svg)
 
@@ -12,7 +12,7 @@ Key to the diagram:
 2. The worker writes the disks onto the bare metal server's drives
 - The control server plans, orders the server and starts it from the drives
 
-A bare metal server for VPC is a whole physical server with local drives. A move to bare metal copies the guest onto the server's own drives instead of onto Block Storage volumes. Only vSphere VMs, OVA files, Hyper-V VMs and OpenShift Virtualization VMs can move to bare metal, and every source except vSphere moves cold only. For an OVA file the worker downloads the file and writes each disk onto a drive, every byte of it, so none of the image the server was ordered with is left under the guest. A Hyper-V VM is read from the Hyper-V host over SMB and written the same way, whole. An OpenShift Virtualization VM is downloaded from the cluster's export of the VM and written the same way, whole. Veeam backups cannot move to bare metal yet: they are refused with `bm-source-not-vsphere`, which lists the sources that can. Windows guests cannot move to bare metal either, and are refused in the plan check.
+A bare metal server for VPC is a whole physical server with local drives. A move to bare metal copies the guest onto the server's own drives instead of onto Block Storage volumes. Only vSphere VMs, OVA files, disk image files (and the KVM, Proxmox, VirtualBox, Xen, XenServer and physical machine sources that make one), Hyper-V VMs, OpenShift Virtualization VMs and Classic servers can move to bare metal, and every source except vSphere moves cold only. For an OVA file the worker downloads the file and writes each disk onto a drive, every byte of it, so none of the image the server was ordered with is left under the guest. A disk image file is downloaded and written the same way, whole. A Hyper-V VM is read from the Hyper-V host over SMB and written the same way, whole. An OpenShift Virtualization VM is downloaded from the cluster's export of the VM and written the same way, whole. A Classic server is read from its rescue system and written the same way, whole; see the Classic moves guide. Veeam backups cannot move to bare metal yet: they are refused with `bm-source-not-vsphere`, which lists the sources that can. Windows guests cannot move to bare metal either, and are refused in the plan check.
 
 ## Terms used in this page
 
@@ -52,6 +52,7 @@ Assign Editor and Bare Metal Console Admin on the Bare Metal Server for VPC serv
 - **There is no Block Storage.** A guest with data disks needs a profile with secondary drives, one drive for each disk. A 50 GB data disk occupies a 7,680 GB drive.
 - **Capacity is per zone and runs out.** The subnet is in one zone, so the profile decides the zone of the whole subnet. `mx3-metal-16x128` had capacity in `eu-de-1` and `eu-de-2` and not in `eu-de-3`, and an order in `eu-de-2` failed with `cannot_start_capacity` within five minutes. The plan lists the profiles that have capacity in the subnet's zone.
 - **The partitions keep the source's sizes** on the much larger drive. They grow only if the guest grows them itself. The Debian cloud image did.
+- **A Classic boot disk larger than the boot drive is made smaller, if its used data fits.** See "A Classic boot disk larger than the drive" below. Every other source still refuses a boot disk larger than the drive, and so does a data disk larger than its drive.
 - **The serial console is the only console.** It is on `ttyS1`. The VNC console shows the management controller's web page, not the host's screen.
 - **An account may hold 25 bare metal servers.** The limit is counted for a whole batch before any entry starts.
 - **Only some guests are allowed.** A guest system and version is allowed only when a bare metal move of it has booted. RHEL 8 and Rocky 8 are refused.
@@ -108,6 +109,20 @@ The server comes before the shutdown because the server bills from its order, so
 
 If the move fails before the server restarts, the tool deletes the server and the export and starts the VM again with the run state it had, if the tool stopped it. If it fails at the restart or confirm step, the server is stopped and kept, the export is deleted and the VM is started again. After a success the VM stays off. See [Find out why a move failed in v2v and what to do next](failed-move.md).
 
+## Plan a disk image, KVM, VirtualBox or physical machine move
+
+```sh
+v2v plan --source image --image "$(cat url)" --sha256 <sha256> --firmware efi \
+  --stock-image ibm-ubuntu-24-04-5-minimal-amd64-4 --name <server name> --ip <address> --subnet <id> \
+  --target bare-metal --profile mx3d-metal-16x128 -o plan.yaml
+```
+
+The other sources take their own options and the same bare metal options: `--source libvirt --kvm-host <user@host> --vm <domain>`, `--source virtualbox --kvm-host <user@host> --vm <name>` and `--source physical --kvm-host v2v@<machine> --boot-disk <disk>`. Each moves cold and writes the one disk of the file onto the server's boot drive, every byte of it, exactly as for an OVA. The plan check is the same as for any bare metal plan: the profile, the capacity in the subnet's zone, the guest system, the network card driver, and an EFI system partition on the disk.
+
+The firmware of the source does not matter, but the disk must carry an EFI system partition with a boot loader. A BIOS guest made from the Ubuntu 24.04 cloud image has one, and the move passed for it. A guest installed on BIOS firmware without one is refused with `bm-no-efi-partition`.
+
+A lab run moved a qcow2 image, a KVM guest, a VirtualBox guest and a stand-in for a physical machine onto one existing server with `--bm-reuse-server`, one after another. Each answered on SSH at the planned address in about 28 to 34 minutes from the start of the move, and each showed its own marker file. The findings notes `P-442-disk-images.md`, `P-444-proxmox-kvm.md`, `P-448-virtualbox-xen.md` and `P-443-physical-servers.md` give the steps and times. Proxmox, Xen and XenServer sources, a new server ordered by the move, and image formats other than qcow2 have not been moved onto bare metal.
+
 ## Reuse a bare metal server
 
 An order takes 10 to 19 minutes, and after a delete the capacity for that profile returns only after about 45 minutes. Reusing a server saves the wait for capacity after a delete and the risk that an order finds no capacity. It does not save minutes: the server step of a reused move took 11 minutes 17 seconds against 11 minutes 3 seconds for an order, because reinitializing and starting the server takes as long. To reuse, name a bare metal server that already exists. The move stops it, reinitializes it with the move's image and key, and writes the guest onto it. The tool never deletes it.
@@ -123,13 +138,32 @@ v2v plan --vm <name> --subnet <id> --ip <the server's address> --target bare-met
 
 `--bm-reuse-server` and `--bm-confirm-wipe` are refused with `bm-block-on-vsi-target` unless `--target bare-metal` is given.
 
+## A Classic boot disk larger than the drive
+
+A Classic bare metal server often has one large disk that is mostly empty, for example 3.6 TB with 4 GB of files, and the boot drive of a VPC bare metal profile is 447 GiB. For a Classic source the plan does not refuse such a disk. It shows the warning `note-bm-boot-disk-shrunk`, because the plan cannot read how much of the disk is used.
+
+The move reads that from the disk when it runs, in the fetch step, before it writes anything to the server's drive:
+
+1. The worker copies the used blocks of the boot disk into a sparse file on its own volume. The Classic server is only read, never changed.
+2. The worker checks the last file system on that copy, reads the smallest size it can have, and compares that size plus 10 percent plus 4 GiB with the room on the drive. The room is the drive less 513 MiB, which the conversion of a BIOS guest keeps for the EFI partition.
+3. If it fits, the worker makes the file system and the last partition smaller on the copy and writes the copy to the drive. If it does not fit, the move stops with `bm-shrink-no-fit`, which names the sizes, and the Classic server is put back.
+
+The worker's volume must have room for the used data of the boot disk. If it fills, the move stops with `bm-shrink-scratch-too-small` before the drive is written.
+
+What is not changed or is refused:
+
+- Only an ext4 last partition is made smaller. An XFS last partition is refused with `bm-shrink-not-ext4`.
+- The disk needs a GPT table with 512-byte sectors, and the last partition must run to the end of the disk. Anything else is refused with `bm-shrink-layout`.
+- Only the boot disk is made smaller. A data disk larger than its drive is still refused with `bm-data-disk-too-large`.
+- The server is ordered before the Classic server is stopped, so a move that does not fit is refused after the order. A reused server is stopped again; a new one is deleted.
+
 ## Step 2: Check the licence choice
 
 The tool orders the server with an image, then writes the guest over it. IBM charges the licence of the image the server was ordered with. [Understand licences and billing for moved VPC servers](licences-and-billing.md) gives the rule for each guest.
 
 ## Step 3: Watch the move
 
-The move page and `v2v move status <id>` show the target, the server, the profile, the drive each disk went to, the network card driver step's result, and the server-hours and estimated cost so far (the hourly price the catalog gave when the move started, times the hours from the order until the server is deleted; it is an estimate, and IBM's bill is the record). `v2v move list` adds the columns TARGET, SERVER, PROFILE, DRIVES, DRIVER and KEPT UNTIL when any move it lists is on a bare metal server; `v2v move list -o json` adds `target`, `server`, `profile`, `drives`, `driver` and `keptUntil` to those moves only. After the guest is converted, the tool restarts the server and holds the serial console open. Only one console session works at a time, so the console view reports `console-in-use` while the move holds it. The move passes when the server answers on port 22 at the planned address within 15 minutes. The console output is saved in the move folder for every bare metal move.
+The move page and `v2v move status <id>` show the target, the server, the profile, the drive each disk went to (its position, such as drive 0, and its size; the device name the RAM environment gave the drive is shown as the copy environment's name, because the running guest can name the same drive differently, so find the drive in the guest by its position and size), the network card driver step's result, and the server-hours and estimated cost so far (the hourly price the catalog gave when the move started, times the hours from the order until the server is deleted; it is an estimate, and IBM's bill is the record). `v2v move list` adds the columns TARGET, SERVER, PROFILE, DRIVES, DRIVER and KEPT UNTIL when any move it lists is on a bare metal server; `v2v move list -o json` adds `target`, `server`, `profile`, `drives`, `driver` and `keptUntil` to those moves only. After the guest is converted, the tool restarts the server and holds the serial console open. Only one console session works at a time, so the console view reports `console-in-use` while the move holds it. The move passes when the server answers on port 22 at the planned address within 15 minutes. The console output is saved in the move folder for every bare metal move.
 
 ## Next steps
 

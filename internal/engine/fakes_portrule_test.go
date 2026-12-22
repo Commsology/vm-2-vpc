@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // fport is one inbound rule of the fake VPC: made is false for a rule that was there before the move.

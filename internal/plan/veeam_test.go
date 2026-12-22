@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 const gib = int64(1) << 30
@@ -78,7 +78,7 @@ func TestExistingVSpherePlanUnchanged(t *testing.T) {
 		if errs := p.Check(subnetCIDR); len(errs) != 0 {
 			t.Fatalf("%s refused: %v", name, errs)
 		}
-		if got := warningCodes(p); len(got) != 1 || got[0] != "plan-mac-changes" {
+		if got := warningCodes(p); len(got) != 2 || got[0] != "plan-mac-changes" || got[1] != "plan-confirm-reach" {
 			t.Fatalf("%s warns: %v", name, got)
 		}
 		out, err := Marshal(p)
@@ -125,7 +125,7 @@ func TestVeeamPlanIsAccepted(t *testing.T) {
 	if errs := p.Check(subnetCIDR); len(errs) != 0 {
 		t.Fatalf("refused: %v", errs)
 	}
-	if got := warningCodes(p); len(got) != 1 || got[0] != "plan-mac-changes" {
+	if got := warningCodes(p); len(got) != 3 || got[0] != "plan-veeam-iscsi-ports" || got[1] != "plan-mac-changes" || got[2] != "plan-confirm-reach" {
 		t.Fatalf("warns: %v", got)
 	}
 }
@@ -284,7 +284,7 @@ func TestVSphereWarningsUnchangedByVeeamRules(t *testing.T) {
 	p := validPlan()
 	p.Backup = nil
 	p.Target.IP = "10.0.0.10"
-	if got := warningCodes(p); len(got) != 1 || got[0] != "plan-mac-changes" {
+	if got := warningCodes(p); len(got) != 2 || got[0] != "plan-mac-changes" || got[1] != "plan-confirm-reach" {
 		t.Fatalf("a vSphere cold plan with an address warns: %v", got)
 	}
 }
@@ -798,5 +798,37 @@ func TestProposeVeeamBootDiskDefaultsToTheLargestOfTheMatchedDisks(t *testing.T)
 		[]SourceDisk{{Name: "vm-root", SizeBytes: 5 * gib}, {Name: "vm-boot", SizeBytes: 30 * gib}, {Name: "vm-data", SizeBytes: 100 * gib}}, Choices{Profile: "bx2-2x8"})
 	if got := bootNames(p); len(got) != 1 || got[0] != "vm-boot" {
 		t.Fatalf("boot %v, want vm-boot, the larger of the two disks named for a role", got)
+	}
+}
+
+// A backup with no disk to restore is refused for that reason, naming the machine and the restore point, and the
+// message gives no boot disk option, because none can work (#746).
+func TestNoRestorableDiskNamesTheMachineAndGivesNoBootDiskHint(t *testing.T) {
+	for name, disks := range map[string][]SourceDisk{
+		"none listed": nil,
+		"all tiny":    {{Name: "tiny", SizeBytes: minRestoredDiskBytes - 1}},
+	} {
+		err := NoRestorableDisk("app01", "8574bac8", disks)
+		if help.CodeOf(err) != "veeam-no-restorable-disk" {
+			t.Fatalf("%s: code %q, err %v", name, help.CodeOf(err), err)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "app01") || !strings.Contains(msg, "8574bac8") || strings.Contains(msg, "--boot-disk") || strings.Contains(msg, "largest") {
+			t.Fatalf("%s: message %q", name, msg)
+		}
+	}
+	if err := NoRestorableDisk("app01", "8574bac8", []SourceDisk{{Name: "root", SizeBytes: 30 * gib}}); err != nil {
+		t.Fatalf("a disk to restore: %v", err)
+	}
+}
+
+// A plan file with no disks is refused the same way, not with the boot disk count messages.
+func TestCheckVeeamPlanWithNoDisksSaysNoRestorableDisk(t *testing.T) {
+	p := goodVeeamPlan()
+	p.Disks = nil
+	p.Backup.BootDiskBasis = "not determined: x"
+	errs := p.Check(subnetCIDR)
+	if !hasCode(errs, "veeam-no-restorable-disk") || hasCode(errs, "boot-disk-count") || hasCode(errs, "boot-disk-count-undetermined") {
+		t.Fatalf("errors: %v", errs)
 	}
 }

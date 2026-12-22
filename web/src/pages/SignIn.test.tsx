@@ -75,7 +75,7 @@ describe('sign-in page title', () => {
   test('has its own title', () => {
     installFakeApi({});
     render(<SignIn onSignedIn={() => {}} />);
-    expect(document.title).toBe('Sign in – vSphere to VPC');
+    expect(document.title).toBe('Sign in – VM to VPC');
   });
 });
 

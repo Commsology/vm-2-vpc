@@ -5,9 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/runner"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/version"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/runner"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/version"
 )
 
 func TestSettingsNameEachSource(t *testing.T) {
@@ -163,5 +164,43 @@ func TestSettingsShowTheClassicHostOnlyWhenAClassicAccountIsSet(t *testing.T) {
 	b, _ := json.Marshal(s)
 	if s.Classic != "api.softlayer.com" || strings.Contains(string(b), "classic-key-do-not-print") {
 		t.Fatalf("%q %s", s.Classic, b)
+	}
+}
+
+func TestSettingsReadTheSourcesInForceNotTheOnesAtStart(t *testing.T) {
+	load := func(text string) *sources.Set {
+		t.Helper()
+		set, err := sources.Load(func(n string) string {
+			if n == sources.FileVar {
+				return "/sources.yaml"
+			}
+			if strings.HasPrefix(n, "V2V_SRC_") {
+				return "s3cret"
+			}
+			return ""
+		}, func(string) ([]byte, error) { return []byte(text), nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return set
+	}
+	start := load("sources:\n  - {name: london-vc, kind: vcenter, url: 'https://vc-london.example/sdk', thumbprint: AB}\n")
+	cfg := config{Sources: start}
+	held := sources.NewHolder(start)
+	if s := settingsNow(cfg, held); s.VCenter != "vc-london.example" || s.OCPV != "" || s.Classic != "" {
+		t.Fatalf("at start %+v", s)
+	}
+	held.Swap(load("sources:\n  - {name: paris-vc, kind: vcenter, url: 'https://vc-paris.example:8443/sdk', thumbprint: AB}\n" +
+		"  - {name: ocp, kind: ocpv, url: 'https://api.ocp.example:6443'}\n"))
+	s := settingsNow(cfg, held)
+	if s.VCenter != "vc-paris.example:8443" || s.OCPV != "api.ocp.example:6443" {
+		t.Fatalf("after reload %+v", s)
+	}
+	if b, _ := json.Marshal(s); strings.Contains(string(b), "s3cret") {
+		t.Fatalf("a login reached the settings: %s", b)
+	}
+	held.Swap(load("sources:\n  - {name: london-vc, kind: vcenter, url: 'https://vc-london.example/sdk', thumbprint: AB}\n"))
+	if s := settingsNow(cfg, held); s.OCPV != "" {
+		t.Fatalf("a removed source still shows: %+v", s)
 	}
 }

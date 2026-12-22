@@ -1,4 +1,4 @@
-// Package guestcompare is the block checksum compare of the warm agent (spec docs/specs/2026-12-04-warm-agent.md,
+// Package guestcompare is the block checksum compare of the warm agent (the warm-agent spec,
 // section 5). The agent reads every block of a source disk, hashes it, and sends the hashes to the worker, which keeps the
 // hash of every block it wrote and answers with the blocks that differ; the agent then sends only those. It also runs the
 // self-check before switchover: a difference the tracker did not mark means the tracker missed a write.
@@ -15,12 +15,12 @@ import (
 	"sort"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcopy"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
 )
 
 // MaxListed is how many unmarked block numbers a Result names.
-const MaxListed = 16
+const MaxListed = 200
 
 // Tracker is what the compare needs to know about the agent's write tracker for one disk.
 type Tracker interface {
@@ -60,8 +60,16 @@ type Result struct {
 	// MaxListed of them.
 	UnmarkedCount uint64
 	Unmarked      []uint64
+	// Unchecked is the differing blocks in the regions read that lie outside Written: they were sent, and the tracker is not
+	// blamed for them.
+	Unchecked uint64
 	// Untrusted is set when the tracker was marked untrusted for this disk.
 	Untrusted bool
+	// CaughtUp is the differing blocks the tracker had not marked when the batch was read and marked once it had caught up
+	// with the events of the writes it had not yet been told of. They are not misses.
+	CaughtUp uint64
+	// TrackerErr is the first time the tracker could not catch up. The blocks it left in doubt are not blamed on it.
+	TrackerErr error
 }
 
 var zeroSum = sha256.Sum256(make([]byte, guestlink.BlockSize))
@@ -200,17 +208,56 @@ func sendDiff(ctx context.Context, s *guestcopy.Sender, batch []byte, first uint
 	return sent, s.Deliver(ctx, frames)
 }
 
-// selfCheck counts the differing blocks of a batch that lie in written regions and that the tracker did not mark. The
-// first one marks the tracker untrusted.
+// CatchUpTracker is a tracker that learns of a write some time after it happened, as the Windows tracker does (its events
+// reach the agent seconds late). The self-check asks it to catch up before it calls a block a miss.
+type CatchUpTracker interface {
+	Tracker
+	// CatchUp returns when every write that had completed before the call has been marked.
+	CatchUp() error
+}
+
+// selfCheck counts the differing blocks of a batch that lie in written regions and that the tracker did not mark. A block
+// the tracker has not marked is asked about again once the tracker has caught up, because the write that changed it may
+// have completed shortly before the block was read, with its event still on the way; only a block still unmarked after
+// that counts. The first one marks the tracker untrusted.
 func (o Options) selfCheck(res *Result, disk uint8, first uint64, diff []int) {
 	if o.Tracker == nil {
 		return
 	}
+	var doubt []uint64
 	for _, d := range diff {
 		block := first + uint64(d)
-		if !o.written(block) || o.Tracker.Marked(disk, block) {
+		if !o.written(block) {
+			if o.Only != nil {
+				res.Unchecked++
+			}
 			continue
 		}
+		if !o.Tracker.Marked(disk, block) {
+			doubt = append(doubt, block)
+		}
+	}
+	if len(doubt) == 0 {
+		return
+	}
+	if c, ok := o.Tracker.(CatchUpTracker); ok {
+		if err := c.CatchUp(); err != nil {
+			if res.TrackerErr == nil {
+				res.TrackerErr = err
+			}
+			return // a tracker that cannot be read must not be blamed for a write it may have marked
+		}
+		still := doubt[:0:0]
+		for _, block := range doubt {
+			if o.Tracker.Marked(disk, block) {
+				res.CaughtUp++
+			} else {
+				still = append(still, block)
+			}
+		}
+		doubt = still
+	}
+	for _, block := range doubt {
 		res.UnmarkedCount++
 		if len(res.Unmarked) < MaxListed {
 			res.Unmarked = append(res.Unmarked, block)

@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestos"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestos"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // minAgentWindowsYear is the oldest Windows Server the agent runs on (spec 8.1: Go supports Windows Server 2016 and later).
@@ -70,7 +70,15 @@ func (p Plan) CheckAgentSystem(f guestlink.SystemFacts) ([]error, []help.Message
 	if f.NoTracker != "" {
 		warns = append(warns, help.New("agent-no-tracker", f.NoTracker))
 	}
+	// encrypted data is refused whether or not anything is frozen: the copy would mix encrypted and readable blocks (D386)
+	errs = append(errs, guestlink.BitLockerRefusals(f)...)
+	// shadow copies are made whether or not the plan quiesces, so the space is needed either way
+	errs = append(errs, guestlink.ShadowSpaceRefusals(f)...)
 	a := p.AgentSettings()
+	// the fence is set whether or not the plan quiesces, so the program is needed either way (D459)
+	if f.NoNft && a.FenceOn() {
+		errs = append(errs, help.Errorf("agent-no-nft"))
+	}
 	if !a.QuiesceOn() {
 		return errs, warns
 	}

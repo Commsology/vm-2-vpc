@@ -47,6 +47,23 @@ func TestParseBareMetalFactsRefusesAnOutputWithNoEFILine(t *testing.T) {
 	}
 }
 
+func TestBareMetalCheckTellsTheScriptToReadAptWhenTheConversionAlwaysAsks(t *testing.T) {
+	s, r := newSession(func(string) (string, error) { return bmCheckOut, nil })
+	if _, err := s.BareMetalCheck(context.Background(), []string{"sdb"}, "", []string{"grub-efi-amd64"}, PackageSources{System: "ubuntu", AlwaysAsk: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.scripts[0], "ALWAYS_ASK='1'") {
+		t.Errorf("the script was not told to read apt whatever the kernel has: %s", r.scripts[0])
+	}
+	s, r = newSession(func(string) (string, error) { return bmCheckOut, nil })
+	if _, err := s.BareMetalCheck(context.Background(), []string{"sdb"}, "", []string{"grub-efi-amd64"}, PackageSources{System: "ubuntu"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(r.scripts[0], "ALWAYS_ASK='") {
+		t.Errorf("the script was told to always read apt: %s", r.scripts[0])
+	}
+}
+
 func TestBareMetalCheckPassesTheDevicesBootFirstAndNothingElse(t *testing.T) {
 	s, r := newSession(func(string) (string, error) { return bmCheckOut, nil })
 	f, err := s.BareMetalCheck(context.Background(), []string{"sdb", "sdc"}, "", []string{"linux-modules-extra-6.8.0-139-generic"}, PackageSources{System: "ubuntu"})
@@ -272,5 +289,24 @@ func TestPackTreeSkipsSourceFilesWithUnsafeNames(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "sources.list,sources.list.d/ok.list" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestParseBareMetalFactsReadsThePartitionFacts(t *testing.T) {
+	f, err := ParseBareMetalFacts("efi none\ntable msdos\nfirst-start 1048576\npartuuid yes\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Table != "msdos" || f.FirstStart != 1048576 || !f.PartUUID {
+		t.Errorf("facts = %+v", f)
+	}
+	f, err = ParseBareMetalFacts("efi none\ntable none\n")
+	if err != nil || f.Table != "" || f.PartUUID {
+		t.Errorf("none: %+v %v", f, err)
+	}
+	for _, bad := range []string{"table raid", "first-start -4", "first-start x", "partuuid maybe"} {
+		if _, err := ParseBareMetalFacts("efi none\n" + bad + "\n"); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
 	}
 }

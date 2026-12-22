@@ -11,16 +11,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vsphere"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
+	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/engine"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/mapping"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/source"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vbr"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/engine"
+	"github.com/neil1taylor/vm-2-vpc/internal/mapping"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/source"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vbr"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 const (
@@ -570,6 +570,22 @@ func TestPlanCommandWritesSecurityGroupsToTheTargetAndTheWorker(t *testing.T) {
 	}
 }
 
+func TestPlanCommandWritesTheWorkerSubnet(t *testing.T) {
+	h := newHarness(t)
+	p := filepath.Join(h.dir, "plan.yaml")
+	code, out := h.run("plan", "--vm", "app01", "--subnet", "sn-1", "--worker-subnet", "v2v-sn", "-o", p)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	got, err := plan.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Worker.Subnet != "v2v-sn" {
+		t.Fatalf("worker subnet %q", got.Worker.Subnet)
+	}
+}
+
 func TestPlanCommandRaisesTheBootVolumeToTheStockImageMinimum(t *testing.T) {
 	for _, c := range []struct {
 		min     int
@@ -1061,7 +1077,7 @@ func TestPlanCommandPassesTheBitLockerChoice(t *testing.T) {
 
 func TestPlanCommandRefusesBareMetalFlagsWithoutTheBareMetalTarget(t *testing.T) {
 	h := newHarness(t)
-	for _, f := range [][]string{{"--nic-driver", "refuse"}, {"--keep-failed-hours", "1"}, {"--bm-drive", "2001=1"}, {"--bm-reuse-server", "v2v-lab-bm"}, {"--bm-confirm-wipe"}} {
+	for _, f := range [][]string{{"--nic-driver", "refuse"}, {"--keep-failed-hours", "1"}, {"--bm-drive", "2001=1"}, {"--bm-reuse-server", "v2v-lab-bm"}, {"--bm-confirm-wipe"}, {"--bios-to-uefi", "convert"}} {
 		code, out := h.run(append([]string{"plan", "--vm", "app01", "--subnet", "sn-1"}, f...)...)
 		if code == 0 || !strings.Contains(out, "bm-block-on-vsi-target") {
 			t.Errorf("%v: exit %d: %s", f, code, out)

@@ -4,10 +4,11 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/api"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/runner"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/version"
+	"github.com/neil1taylor/vm-2-vpc/internal/api"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/runner"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/version"
 )
 
 // settingsOf builds what GET /settings answers, one field at a time from the config. No credential is copied: the vCenter
@@ -29,6 +30,22 @@ func settingsOf(cfg config) api.Settings {
 		DefaultTags:          append([]string{}, cfg.DefaultTags...),
 		Version:              version.Version,
 	}
+}
+
+// settingsNow is settingsOf with the source hosts read from the sources in force, so a source a reload added, changed or
+// removed shows at once. A kind with no default source in the set gives an empty host. The hosts are cut the same way.
+func settingsNow(cfg config, held *sources.Holder) api.Settings {
+	s := settingsOf(cfg)
+	set := held.Current()
+	if set == nil {
+		return s
+	}
+	s.VCenter = hostOf(defaultURL(set, sources.VCenter))
+	s.VBR = hostOf(defaultURL(set, sources.VBR))
+	s.HyperV = hostOf(defaultURL(set, sources.HyperV))
+	s.OCPV = hostOf(defaultURL(set, sources.OCPV))
+	s.Classic = hostOf(defaultURL(set, sources.Classic))
+	return s
 }
 
 // hostOf is the host, and port when there is one, of an address that may lack its scheme. An empty or unreadable address

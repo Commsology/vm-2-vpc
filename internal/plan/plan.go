@@ -12,8 +12,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // Sources of a move.
@@ -21,11 +21,14 @@ const (
 	SourceVSphere = "vsphere"
 	SourceVeeam   = "veeam"
 	SourceOVA     = "ova"
+	SourceImage   = "image"
 	SourceHyperV  = "hyperv"
 	SourceOCPV    = "ocpv"
 	// SourceClassicVSI and SourceClassicBM are a Classic virtual server and a Classic bare metal server.
 	SourceClassicVSI = "classic-vsi"
 	SourceClassicBM  = "classic-bm"
+	// SourceMachine is any reachable Linux machine, moved through an agent the customer installs on it.
+	SourceMachine = "machine"
 	// SourceModeAgent is the source mode of a warm move through an agent inside the guest.
 	SourceModeAgent = "agent"
 )
@@ -70,7 +73,7 @@ type Plan struct {
 	// Warm holds the copy settings of a warm move. Nil in a warm plan means the defaults.
 	Warm *WarmSettings `yaml:"warm,omitempty" json:"warm,omitempty"`
 	// SourceMode is how the move reads the machine when its source kind has more than one way: empty is the kind's own
-	// way, and "agent" is a warm move through an agent inside the guest (docs/specs/2026-12-04-warm-agent.md).
+	// way, and "agent" is a warm move through an agent inside the guest (the warm-agent spec).
 	SourceMode string `yaml:"sourceMode,omitempty" json:"sourceMode,omitempty"`
 	// Agent holds the settings of an agent move. Nil in an agent plan means the defaults.
 	Agent *AgentSettings `yaml:"agent,omitempty" json:"agent,omitempty"`
@@ -78,12 +81,17 @@ type Plan struct {
 	Backup *Backup `yaml:"backup,omitempty" json:"backup,omitempty"`
 	// OVA names the OVA file an OVA plan moves. A vSphere or Veeam plan has none.
 	OVA *OVA `yaml:"ova,omitempty" json:"ova,omitempty"`
+	// Image names the disk image file an image plan moves: the same link, checksum and sizes as an OVA has, and the
+	// image's format and virtual size. Any other plan has none.
+	Image *OVA `yaml:"image,omitempty" json:"image,omitempty"`
 	// HyperV names the Hyper-V VM a Hyper-V plan moves. Other plans have none.
 	HyperV *HyperV `yaml:"hyperv,omitempty" json:"hyperv,omitempty"`
 	// OCPV names the OpenShift Virtualization VM an OCPV plan moves. Other plans have none.
 	OCPV *OCPV `yaml:"ocpv,omitempty" json:"ocpv,omitempty"`
 	// Classic names the Classic server a classic-vsi or classic-bm plan moves. Other plans have none.
 	Classic *Classic `yaml:"classic,omitempty" json:"classic,omitempty"`
+	// Machine names the machine a machine plan moves. Other plans have none.
+	Machine *Machine `yaml:"machine,omitempty" json:"machine,omitempty"`
 	// Hooks names the installed hooks to run at set points of the move. Nil means none.
 	Hooks *Hooks `yaml:"hooks,omitempty" json:"hooks,omitempty"`
 	// Mapping names the saved mapping the plan took values from, so a reader sees where they came from.
@@ -269,6 +277,10 @@ type Target struct {
 	SecureBootConfirmed bool `yaml:"secureBootConfirmed,omitempty" json:"secureBootConfirmed,omitempty"`
 	// Tags are user tags put on every IBM Cloud resource the move creates: "key:value" or a plain label.
 	Tags []string `yaml:"tags,omitempty" json:"tags,omitempty"`
+	// ShrinkBootToGB is the size, in GB, of the boot volume a cold Classic Linux move makes for a boot disk that is larger than
+	// its data needs. The move makes the disk's last ext4 file system and partition smaller and copies that (spec 23). 0 keeps
+	// the disk's size.
+	ShrinkBootToGB int `yaml:"shrinkBootToGB,omitempty" json:"shrinkBootToGB,omitempty"`
 }
 
 // Worker describes the temporary copy server.
@@ -278,6 +290,9 @@ type Worker struct {
 	BootGB         int      `yaml:"bootGB" json:"bootGB"`
 	Prebuilt       bool     `yaml:"prebuilt,omitempty" json:"prebuilt,omitempty"`
 	SecurityGroups []string `yaml:"securityGroups,omitempty" json:"securityGroups,omitempty"`
+	// Subnet is the name or id of the subnet the worker goes in, in the target's VPC and zone. It beats the install's
+	// V2V_WORKER_SUBNET. Empty uses that setting, and without one the target's subnet.
+	Subnet string `yaml:"subnet,omitempty" json:"subnet,omitempty"`
 	// VolumeBandwidthMbps is the worker's share of its bandwidth for volumes, 500 to 7,500. 0 lets the tool choose.
 	VolumeBandwidthMbps int `yaml:"volumeBandwidthMbps,omitempty" json:"volumeBandwidthMbps,omitempty"`
 	// ScratchGB is the scratch space the worker has to download an OVA onto, in GB. 0 means DefaultScratchGB (200).
@@ -341,18 +356,23 @@ func (p Plan) Check(subnetCIDR string) []error {
 		errs = append(errs, p.checkVeeam()...)
 	case SourceOVA:
 		errs = append(errs, p.checkOVA()...)
+	case SourceImage:
+		errs = append(errs, p.checkImage()...)
 	case SourceHyperV:
 		errs = append(errs, p.checkHyperV()...)
 	case SourceOCPV:
 		errs = append(errs, p.checkOCPV()...)
 	case SourceClassicVSI, SourceClassicBM:
 		errs = append(errs, p.checkClassic(subnetCIDR)...)
+	case SourceMachine:
+		errs = append(errs, p.checkMachine()...)
 	default:
 		return []error{help.Errorf("plan-source-unknown", p.Kind)}
 	}
 	errs = append(errs, p.checkTarget()...)
 	errs = append(errs, p.checkDiskKeys()...)
 	errs = append(errs, p.checkBitLockerAfterMove()...)
+	errs = append(errs, p.checkShrinkBoot()...)
 	for _, t := range p.Target.Tags {
 		if !validTag(t) {
 			errs = append(errs, help.Errorf("plan-bad-tag", t))
@@ -433,7 +453,27 @@ func volumeLimits(d Disk) []error {
 
 // Warnings returns what a person should know about a plan that is not refused.
 func (p Plan) Warnings() []help.Message {
-	return append(append(p.moveWarnings(), p.diskKeyWarnings()...), p.bareMetalWarnings()...)
+	ws := append(append(p.moveWarnings(), p.diskKeyWarnings()...), p.bareMetalWarnings()...)
+	ws = append(ws, p.shrinkBootWarnings()...)
+	return append(ws, p.confirmReachWarning())
+}
+
+// confirmReachWarning tells that the confirm step (step 10) probes the new server from the control server: tcp 22 for a Linux
+// guest, tcp 3389 or tcp 5985 for a Windows guest (the same ports the engine probes). The plan cannot read the rules of a
+// group the new server will join, so every plan carries it (#729).
+func (p Plan) confirmReachWarning() help.Message {
+	name := p.VM.Name
+	if p.Classic != nil {
+		name = p.Classic.Hostname
+	}
+	groups := "the VPC's default security group"
+	if len(p.Target.SecurityGroups) > 0 {
+		groups = "the security group " + strings.Join(p.Target.SecurityGroups, " and ")
+	}
+	if p.Guest.IsWindows() || p.Guest.OSSystem == "windows-server" {
+		return help.New("plan-confirm-reach", name, "on remote desktop (tcp 3389) or WinRM (tcp 5985) and waits until one answers", groups, "tcp 3389 or tcp 5985")
+	}
+	return help.New("plan-confirm-reach", name, "on SSH (tcp 22) and waits until it answers", groups, "tcp 22")
 }
 
 func (p Plan) moveWarnings() []help.Message {
@@ -442,12 +482,16 @@ func (p Plan) moveWarnings() []help.Message {
 		return p.veeamWarnings()
 	case SourceOVA:
 		return p.ovaWarnings()
+	case SourceImage:
+		return p.ovaWarnings()
 	case SourceHyperV:
 		return p.hypervWarnings()
 	case SourceOCPV:
 		return p.ocpvWarnings()
 	case SourceClassicVSI, SourceClassicBM:
 		return append(p.classicWarnings(), help.New("plan-mac-changes", p.sourceMACs()))
+	case SourceMachine:
+		return append(p.machineWarnings(), help.New("plan-mac-changes", p.sourceMACs()))
 	}
 	var warns []help.Message
 	if p.Mode == ModeWarm && !p.Guest.IsWindows() && !p.Guest.ToolsRunning {

@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // The source kind is its own field of a run: the helpers answer from the kind whatever step set the run uses (#461).
@@ -17,6 +17,7 @@ func TestRunSourceKindHelpersIgnoreStepSet(t *testing.T) {
 		{plan.SourceVSphere, false, false, false, false, false},
 		{plan.SourceVeeam, true, false, false, false, true},
 		{plan.SourceOVA, false, true, false, false, true},
+		{plan.SourceImage, false, true, false, false, true},
 		{plan.SourceHyperV, false, false, true, false, true},
 		{plan.SourceOCPV, false, false, false, true, true},
 	}

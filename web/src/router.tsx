@@ -26,16 +26,18 @@ export function usePath(): string {
   return path;
 }
 
+export const isPlainClick = (e: MouseEvent<HTMLElement>) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+
 /** Follows a link inside the page without a reload, unless the user means a new tab. */
 export function followLink(e: MouseEvent<HTMLElement>, href: string) {
-  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (e.defaultPrevented || !isPlainClick(e)) return;
   e.preventDefault();
   navigate(href);
 }
 
-export function Link({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
+export function Link({ href, children, className, onFollow }: { href: string; children: ReactNode; className?: string; onFollow?: (e: MouseEvent<HTMLElement>, href: string) => void }) {
   return (
-    <a href={href} className={className} onClick={(e) => followLink(e, href)}>
+    <a href={href} className={className} onClick={(e) => (onFollow ?? followLink)(e, href)}>
       {children}
     </a>
   );
