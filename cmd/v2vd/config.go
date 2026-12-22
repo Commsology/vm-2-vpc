@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/settings"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/settings"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
 )
 
 // config is v2vd's settings, read from the environment. It holds the API key, so it is never printed or logged.

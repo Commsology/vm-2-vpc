@@ -31,7 +31,7 @@ export default function SignIn({ onSignedIn, expired = false }: { onSignedIn: (s
     <main className="v2v-signin">
       <Form onSubmit={submit} aria-label="Sign in">
         <Stack gap={6}>
-          <h1>vSphere to VPC</h1>
+          <h1>VM to VPC</h1>
           <p>
             Sign in with your own IBM Cloud API key. v2vd uses it once to check who you are and does not keep it. You must be a member of
             v2vd&apos;s access group.

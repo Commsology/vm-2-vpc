@@ -6,7 +6,7 @@ import (
 	"io"
 	"slices"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
 )
 
 // Plan returns the extents of the source disk that a copy must read: every byte outside an ext4 filesystem and, inside each

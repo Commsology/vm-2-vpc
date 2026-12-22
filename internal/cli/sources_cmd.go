@@ -3,11 +3,13 @@ package cli
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/api"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/api"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
 )
 
 func (s *session) sourcesCmd() *cobra.Command {
@@ -27,7 +29,7 @@ func (s *session) sourcesListCmd() *cobra.Command {
 	var format string
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List the sources, with their address, certificate rule and reachability",
+		Short: "List the sources, with their address, certificate rule, reachability and, for Classic, account",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			local, err := s.useLocal()
@@ -54,19 +56,42 @@ func (s *session) sourcesListCmd() *cobra.Command {
 				return printJSON(cmd, list)
 			}
 			w := table(cmd)
-			fmt.Fprintln(w, "NAME\tKIND\tADDRESS\tCERTIFICATE\tDEFAULT\tSTATE\tREACHABLE")
+			withAccount := false
+			for _, v := range list {
+				withAccount = withAccount || v.Account != nil
+			}
+			header := "NAME\tKIND\tADDRESS\tCERTIFICATE\tDEFAULT\tSTATE\tREACHABLE"
+			if withAccount {
+				header += "\tACCOUNT"
+			}
+			fmt.Fprintln(w, header)
 			for _, v := range list {
 				reach := "not checked"
 				if v.Reachable != nil {
 					reach = yesNo(*v.Reachable)
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", v.Name, v.Kind, v.Address, v.Certificate, yesNo(v.Default), v.State, reach)
+				row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", v.Name, v.Kind, v.Address, v.Certificate, yesNo(v.Default), v.State, reach)
+				if withAccount {
+					row += "\t" + accountCell(v.Account)
+				}
+				fmt.Fprintln(w, row)
 			}
 			return w.Flush()
 		},
 	}
 	cmd.Flags().StringVarP(&format, "output", "o", "table", "format of the answer: table or json")
 	return cmd
+}
+
+// accountCell is the account id and name of a Classic source, or the note that says why v2vd could not read it. Other kinds have none.
+func accountCell(a *moves.ClassicAccountView) string {
+	if a == nil {
+		return ""
+	}
+	if a.ID == 0 {
+		return a.Note
+	}
+	return strings.TrimSpace(fmt.Sprintf("%d %s", a.ID, a.Name))
 }
 
 func yesNo(b bool) string {

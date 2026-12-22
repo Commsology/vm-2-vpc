@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/runner"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/runner"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // StartRequest starts a move from a plan in the request, a plan v2vd saved, or both. Both is a plan edited after it was
@@ -151,10 +151,11 @@ func (s *Server) planToStart(req StartRequest) (plan.Plan, string, bool) {
 	if err != nil {
 		return plan.Plan{}, "", false
 	}
-	if sp.Plan.OVA == nil {
+	link := sp.Plan.FileLink()
+	if link == nil {
 		return *req.Plan, sp.SourceName, true
 	}
-	return req.Plan.WithSavedOVA(*sp.Plan.OVA), sp.SourceName, true
+	return req.Plan.WithSavedOVA(*link), sp.SourceName, true
 }
 
 func (s *Server) startMove(w http.ResponseWriter, r *http.Request) {

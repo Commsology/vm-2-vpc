@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/hyperv"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/hyperv"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
 )
 
 // A reload during a batch check is not seen halfway (spec 3.4a): the set in force is swapped while the first entry

@@ -1,4 +1,4 @@
-// Package guestrecv is the receiver that runs on a move's worker for an agent move (spec docs/specs/2026-12-04-warm-agent.md,
+// Package guestrecv is the receiver that runs on a move's worker for an agent move (the warm-agent spec,
 // 8.3): it listens for the agent's TLS streams, writes what they carry onto the target volumes, keeps a hash file for each, and
 // takes its orders from the control side over a unix socket in its own folder. The control side reaches the socket through the
 // worker's SSH connection with `v2v-reader ctl`.
@@ -25,7 +25,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
 )
 
 // DiskJob is one target the receiver writes, in plan order.
@@ -48,6 +48,10 @@ type Job struct {
 	// Rehash is for a worker that replaced a lost one: the volumes hold what the lost worker confirmed but its hash files are
 	// gone, so each volume is read to its size and every block hashed before any agent is admitted (spec 11).
 	Rehash bool `json:"rehash,omitempty"`
+	// KeepTails leaves what lies after each disk alone at the stop. It is for a bare metal server's drive, which is far larger than
+	// the disk: the engine discards that range on the server before the copy, and zeroing it through the worker would make the stop
+	// take the most of an hour.
+	KeepTails bool `json:"keepTails,omitempty"`
 }
 
 // Info is what the control side needs to build the agent's file: the certificate fingerprint the agent pins and the address
@@ -245,10 +249,13 @@ func Run(ctx context.Context, job Job) error {
 			}
 			floors[i], sizes[i] = d.Size, end
 		}
-		cleared, err := hub.ClearTails(floors, sizes)
-		if err != nil {
-			http.Error(w, "what lies after the disks was not cleared: "+err.Error(), http.StatusInternalServerError)
-			return
+		cleared := make([]uint64, len(job.Disks))
+		if !job.KeepTails {
+			var err error
+			if cleared, err = hub.ClearTails(floors, sizes); err != nil {
+				http.Error(w, "what lies after the disks was not cleared: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
 		}
 		if err := hub.Flush(); err != nil {
 			http.Error(w, "the devices were not flushed: "+err.Error(), http.StatusInternalServerError)

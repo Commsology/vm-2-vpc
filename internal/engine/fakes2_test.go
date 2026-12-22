@@ -10,15 +10,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vsphere"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
+	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestnet"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/reader"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/source"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestnet"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/reader"
+	"github.com/neil1taylor/vm-2-vpc/internal/source"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // ---- fake vSphere source ----

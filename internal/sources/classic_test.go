@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classic"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/classic"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
 )
 
 const classicKey = "fake-classic-key-do-not-print-9913"

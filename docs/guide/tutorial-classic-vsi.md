@@ -152,6 +152,18 @@ Select **Saved plans** in the navigation of the web interface. The page lists th
 
 Select **Open** in the first row. The page opens the plan at the **Review** step, with the new server's name, profile, stock image, SSH key, security groups and worker. The **Summary** panel counts the disks, the refusals and the warnings. Select **Next**. The **Start** step shows the mode, which is the plan's and cannot change here, and lists the warnings. Select **Start move**. This stops the Classic server for the whole copy.
 
+You can also build the plan in the web interface instead of with `v2v plan`. Select **Plan a move** in the navigation, choose the source **Classic virtual server**, and choose your server in the list. The page reads the list from the Classic account. The addresses are hidden in the picture below.
+
+![The Plan a move page, step 1 of 5, with the source Classic virtual server chosen. The list shows the virtual servers of the Classic account and the row for v2v-lab-lin is selected.](images/classic-vsi-03-plan-a-move-sources.png)
+
+The next steps choose the subnet and propose the plan. The **Review** step lists the settings of the new server, the worker and the disks, and the **Summary** panel counts the disks, refusals and warnings. This plan shows 3 disks, 0 refusals and 7 warnings:
+
+![The Review step of Plan a move lists the Classic server v2v-lab-lin, cold mode, region eu-de, subnet v2v-lab-subnet, profile cx3d-2x5 and the three disks. The Summary panel shows 3 disks, 0 refusals and 7 warnings.](images/classic-vsi-06-review.png)
+
+The **Start** step repeats the settings and shows the **Start move** button below them. The picture shows the page before the button, which was not selected.
+
+![The Start step of Plan a move repeats the settings of the move of v2v-lab-lin and states that v2vd creates a temporary worker server, copies 3 disks and deletes the worker when it is done.](images/classic-vsi-07-start-move.png)
+
 The page opens the move page for the new move, `5bddf7dd`, with the status `running`.
 
 ## Step 6: Watch the move
@@ -200,24 +212,24 @@ The **Resources** tab lists every resource the move made. The worker, its boot v
 The full status of the move in the `v2v` command lists the same resources, and then the notes. The notes are the record of what the move did to the disks and to the guest:
 
 ```sh
-v2v move status 5bddf7dd
+v2v move status c17a9bbc
 ```
 
-The output shows `succeeded`, then the resources and the notes. This is the captured output without its step lines and without its last note, which Step 9 explains:
+The output shows `succeeded`, then the resources and the notes. This is the output of the Linux move of 11 December 2026 (move `c17a9bbc`), without its step lines. The last note is the power off of the Classic server, which Step 9 explains:
 
 ```
-move 5bddf7dd of v2v-lab-lin: succeeded
-started 2026-12-05T05:22:51Z
+move c17a9bbc of v2v-lab-lin: succeeded
+started 2026-12-11T10:24:02Z
 resources:
-  ssh-key   v2v-5bddf7dd-key             deleted      r010-00000000-0000-4000-8000-000000000004
-  volume    v2v-5bddf7dd-worker-boot     deleted      
-  reserved-ip v2v-5bddf7dd-worker-ip       deleted      02d7-00000000-0000-4000-8000-000000000005
-  instance  v2v-5bddf7dd-worker          deleted      02d7_00000000-0000-4000-8000-000000000006
-  volume    v2v-5bddf7dd-boot            kept         r010-00000000-0000-4000-8000-000000000007
-  volume    v2v-5bddf7dd-data0           kept         r010-00000000-0000-4000-8000-000000000008
-  volume    v2v-5bddf7dd-data1           kept         r010-00000000-0000-4000-8000-000000000009
-  instance  v2v-5bddf7dd-tmp             deleted      02d7_00000000-0000-4000-8000-000000000010
-  instance  v2v-lab-lin                  kept         02d7_00000000-0000-4000-8000-000000000011
+  ssh-key   v2v-c17a9bbc-key             deleted      00000000-0000-4000-8000-000000000004
+  volume    v2v-c17a9bbc-worker-boot     deleted      
+  reserved-ip v2v-c17a9bbc-worker-ip       deleted      00000000-0000-4000-8000-000000000005
+  instance  v2v-c17a9bbc-worker          deleted      00000000-0000-4000-8000-000000000006
+  volume    v2v-c17a9bbc-boot            kept         00000000-0000-4000-8000-000000000007
+  volume    v2v-c17a9bbc-data0           kept         00000000-0000-4000-8000-000000000008
+  volume    v2v-c17a9bbc-data1           kept         00000000-0000-4000-8000-000000000009
+  instance  v2v-c17a9bbc-tmp             deleted      00000000-0000-4000-8000-000000000010
+  instance  v2v-lab-lin                  kept         00000000-0000-4000-8000-000000000011
 note: the Classic server v2v-lab-lin was stopped (stopped) and started into its rescue system
 note: disks of the Classic server share one size (device-0, device-2); the rescue system's disks were matched to the plan's in name order, and the conversion checks the result
 note: disk device-0 of the Classic server was read from its rescue system and written, 26843701248 bytes
@@ -230,12 +242,13 @@ note: the guest's disk holds Ubuntu 24.04, matching the stock image ibm-ubuntu-2
 note: the guest read found that cloud-init sets up the network: it is installed and nothing in the guest turns it off; enable links found in the guest: /etc/systemd/system/cloud-init.target.wants/cloud-init-local.service, /etc/systemd/system/cloud-init.target.wants/cloud-init.service
 note: the Classic guest's network was rewritten for the one VPC card, which takes its address by DHCP: the private card is named and set up by cloud-init at first boot (it was eth0); the public card, Classic's fixed routes and any bond of the private ports are gone from /etc/netplan/50-cloud-init.yaml (originals in /var/lib/v2v/net-backup)
 note: serial console login was enabled in the guest: the kernel argument console=ttyS0,115200 was added next to any console= arguments the guest had, and serial-getty@ttyS0 was enabled, so the VPC serial console shows a login prompt; with ttyS0 last, the emergency shell and disk passphrase prompts appear on the serial console
+note: the Classic server v2v-lab-lin was powered off after the move succeeded, so two copies never run; it still bills in Classic until you cancel it there
 ```
 
 The notes say what the move did:
 
 - The rescue system's disks are matched to the plan's by size, in name order, because the Classic disks `device-0` and `device-2` have the same size. The conversion checks the result.
-- In this run each disk was written whole, because the build used here copied every byte. A later build copies only the blocks that each ext4 file system uses and reads other partitions, such as swap, whole. A later run of the same server with that build wrote 39.5 GB of the 55.8 GB of disks and took 3 minutes 37 seconds for the fetch step, against 5 minutes 10 seconds here. See [Understand how v2v copies a disk to IBM Cloud VPC](how-a-disk-is-copied.md). The volume is cleared after the disk's data, so nothing that an earlier user of the storage left there is part of the guest. The boot volume is larger than the disk, so 1073586176 bytes after the disk were zeroed.
+- The build used for this run copies only the blocks that each ext4 file system uses and reads other partitions, such as swap, whole. The fetch step took 3 minutes 37 seconds, against 5 minutes 10 seconds for the same server in a run of 5 December that copied every byte. See [Understand how v2v copies a disk to IBM Cloud VPC](how-a-disk-is-copied.md). The volume is cleared after the disk's data, so nothing that an earlier user of the storage left there is part of the guest. The boot volume is larger than the disk, so 1073586176 bytes after the disk were zeroed.
 - The guest is Ubuntu 24.04, the same as the stock image that gives the new server its licence.
 - The network of the guest is rewritten for the one VPC card, which takes its address by DHCP. The public card of Classic and its fixed routes are gone.
 - Serial console login is enabled, so the VPC serial console shows a login prompt.
@@ -275,7 +288,7 @@ The disk `vdc` holds the Classic server's 2 GB swap disk on a 10 GB volume, as t
 
 After a successful move the tool powers the Classic server off, so that two copies of the guest never run. The move records the note `note-classic-source-powered-off`: "the Classic server v2v-lab-lin was powered off after the move succeeded, so two copies never run; it still bills in Classic until you cancel it there". If the power off fails, the move still succeeds and records the warning `classic-source-power-off-failed`, and you power the server off by hand. Powering off discards the rescue system, so the next power on starts the server's own system ([Check a plan to move a Classic server with v2v on IBM Cloud](classic-moves.md) describes this).
 
-To compare the two copies, start the Classic server with the Classic API call `powerOn`:
+After the move of 11 December 2026 the Classic server was halted: `getPowerState` returned `HALTED` and `getActiveTransactions` returned `[]` (`T-classic-vsi-runs/p14-11`). To compare the two copies, start the Classic server with the Classic API call `powerOn`. In that run the call returned `true`, the state stayed `HALTED` for about 60 seconds while Classic worked on the server, and then changed to `RUNNING`. When the server answered on port 22, it answered with the OpenSSH version of Ubuntu 24.04. The rescue system answers with the OpenSSH version of Rocky Linux 9, so the version shows which system you reached:
 
 ```sh
 ibmcloud sl call-api SoftLayer_Virtual_Guest powerOn --init 160612154
@@ -296,6 +309,8 @@ c780b448f11c4e8360742fc695d683b06c28b16fb76da9316fdd982d4bec34d4  /data/payload.
 1ed7e4d42fd1f17942b06ceffd631d6dd8ecce413aca9238fa3a18bd55fc78ed  /root/payload-root.bin
 9f68538ca301b2c3a93aaf28d134e0a7370c8f874c16894fcd798cec47a37e60  /data/marker.txt
 ```
+
+The checksums on the Classic server were last compared on 5 December 2026. In the run of 11 December the key file of the Classic guest was not available, so the checksums on the Classic server were not read again; the checksums on the new server were read and are equal to the ones from Step 1 (`p14-08`). The call `powerOff` returned `true` and the state was `HALTED` at the next read, with no transaction.
 
 Both servers now run the same guest with the same files. Two copies of the guest are running, one in Classic and one in VPC, because this step started the Classic server by hand. Power the Classic server off again when the comparison is done, with `ibmcloud sl call-api SoftLayer_Virtual_Guest powerOff --init 160612154`.
 

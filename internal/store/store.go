@@ -15,10 +15,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vsphere"
+	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
 )
 
 // Outcome statuses.
@@ -132,9 +132,12 @@ type Warm struct {
 	LastRate     float64               `json:"lastRate,omitempty"`
 	// LastTook is how long the agent's last pass or compare took. A disk that every pass reads whole makes the final pass
 	// take about as long.
-	LastTook        time.Duration `json:"lastTook,omitempty"`
-	EnabledTracking bool          `json:"enabledTracking,omitempty"`
-	Stop            *Stop         `json:"stop,omitempty"`
+	LastTook time.Duration `json:"lastTook,omitempty"`
+	// LongestWholeTook is the longest pass or compare that read whole disks. The final pass of such a disk takes about as
+	// long, so the stop's watchdog is worked out from it and not from the last pass, which can be short.
+	LongestWholeTook time.Duration `json:"longestWholeTook,omitempty"`
+	EnabledTracking  bool          `json:"enabledTracking,omitempty"`
+	Stop             *Stop         `json:"stop,omitempty"`
 	// Switchover is "", "requested", "catching-up", "abandoned", or "completed" once the move has succeeded.
 	Switchover string `json:"switchover,omitempty"`
 	// Checked is true once a repeat pass was checked byte for byte against the source and matched (D33);
@@ -158,7 +161,7 @@ type Warm struct {
 	Agent []AgentDisk `json:"agent,omitempty"`
 }
 
-// AgentDisk is what an agent move shows of one disk (spec docs/specs/2026-12-04-warm-agent.md, 8.4).
+// AgentDisk is what an agent move shows of one disk (the warm-agent spec, 8.4).
 type AgentDisk struct {
 	Name        string `json:"name"`
 	BytesCopied int64  `json:"bytesCopied"`
@@ -180,10 +183,13 @@ type AgentDisk struct {
 }
 
 // AgentInstall says what the tool put on the source of an agent move, so a tidy-up, even one made by a later process, can
-// take it off again. HostKey is the server's SSH host key as a known_hosts line, which the uninstall pins; it is not secret.
+// take it off again. HostKey is the server's SSH host key as a known_hosts line, which the uninstall pins; CertSHA256 is the
+// same for a Windows server: the SHA-256 of the WinRM certificate it showed at the first login, 64 lower-case hexadecimal
+// digits. Neither is secret.
 type AgentInstall struct {
-	Installed bool   `json:"installed"`
-	HostKey   string `json:"hostKey,omitempty"`
+	Installed  bool   `json:"installed"`
+	HostKey    string `json:"hostKey,omitempty"`
+	CertSHA256 string `json:"certSHA256,omitempty"`
 }
 
 // Record is the move record (spec section 8).
@@ -283,6 +289,9 @@ type BareMetalRecord struct {
 	Kernel string `json:"kernel,omitempty"`
 	// Driver is the network card driver step (spec 3.7), or nil when the guest's kernel has the driver.
 	Driver *DriverRecord `json:"driver,omitempty"`
+	// UEFI is the boot loader step of a BIOS guest converted to UEFI boot (D358): the packages fetched before switchover,
+	// which a resumed move installs again. Nil for a guest that already boots by EFI.
+	UEFI *UEFIRecord `json:"uefi,omitempty"`
 	// PromptSeen and DriverLoadSeen say that the serial console showed the guest's login prompt and the ionic driver
 	// loading after the restart. Both are false when the console was not open (spec 3.8).
 	PromptSeen     bool `json:"promptSeen,omitempty"`
@@ -318,6 +327,13 @@ func (b BareMetalRecord) EstimatedUSD(now time.Time) (float64, bool) {
 		return 0, false
 	}
 	return b.ServerHours(now) * b.HourlyUSD, true
+}
+
+// UEFIRecord is the boot loader step of the conversion of a BIOS guest to UEFI boot.
+type UEFIRecord struct {
+	Packages []DriverPackage `json:"packages,omitempty"`
+	// AlreadyInstalled is set when the guest had every boot loader package installed, so none was fetched.
+	AlreadyInstalled bool `json:"alreadyInstalled,omitempty"`
 }
 
 // BareMetalDrive is one of a bare metal server's drives as its own system names it.

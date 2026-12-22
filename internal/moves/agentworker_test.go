@@ -4,15 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/engine"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestrecv"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/engine"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestrecv"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 type scriptRunner struct {
@@ -50,6 +51,22 @@ func TestTheLiveWorkerStartsTheReceiverForTheEnginesJob(t *testing.T) {
 	}
 }
 
+func TestTheLiveWorkerTellsTheReceiverToKeepWhatLiesAfterTheDisksOfABareMetalServer(t *testing.T) {
+	r := &scriptRunner{reply: `{"fingerprint":"AA:BB","addr":"[::]:9443"}`}
+	var w engine.AgentWorker = liveWorker{Session: &worker.Session{R: r}}
+	if _, err := w.StartAgentReceiver(context.Background(), engine.AgentReceiver{MoveID: "m-1", Port: 9443,
+		Disks: []engine.AgentDisk{{Device: "bmd0", Size: 1 << 30}}, KeepTails: true}); err != nil {
+		t.Fatal(err)
+	}
+	var job guestrecv.Job
+	if err := json.Unmarshal([]byte(r.inputs[0]), &job); err != nil {
+		t.Fatal(err)
+	}
+	if !job.KeepTails || job.Disks[0].Device != "/dev/bmd0" {
+		t.Fatalf("job %+v", job)
+	}
+}
+
 func TestTheLiveWorkerPassesTheAgentsStatusToTheEngine(t *testing.T) {
 	r := &scriptRunner{reply: `{"running":true,"error":"x","report":{"pass":3,"final":true}}`}
 	var w engine.AgentWorker = liveWorker{Session: &worker.Session{R: r}}
@@ -69,5 +86,25 @@ func TestTheClassicEngineIsGivenWhatAnAgentMoveNeeds(t *testing.T) {
 	}
 	if string(d.Reader) != string(embeddedReader()) {
 		t.Fatal("the worker's receiver is not the embedded reader")
+	}
+}
+
+func TestTheClassicEngineIsGivenTheWindowsAgentToo(t *testing.T) {
+	d := classicDeps(&engine.ClassicSource{}, nil, &store.FileStore{}, func(s string) string { return s })
+	if string(d.GuestWindows) != string(embeddedGuestWindows()) {
+		t.Fatal("the Windows agent is not the embedded one")
+	}
+}
+
+// make build puts the Windows agent where the program embeds it from, and git ignores the built file as it ignores the others.
+func TestTheBuildEmbedsAndIgnoresTheWindowsAgent(t *testing.T) {
+	for file, want := range map[string]string{
+		"../../Makefile":   "GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o $(GUEST_WINDOWS) ./cmd/v2v-guest",
+		"../../.gitignore": "/internal/moves/embed/v2v-guest-windows.exe",
+	} {
+		b, err := os.ReadFile(file)
+		if err != nil || !strings.Contains(string(b), want) {
+			t.Errorf("%s does not contain %q (%v)", file, want, err)
+		}
 	}
 }

@@ -19,10 +19,10 @@ import (
 	"github.com/vmware/govmomi/vim25/soap"
 	"github.com/vmware/govmomi/vim25/types"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vsphere"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
+	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // Copied from vvm@a4c17621 pkg/vsphere/sim_test.go; changed: a narrow fake that stamps change IDs on snapshots and

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // Client talks to the API of one cluster.

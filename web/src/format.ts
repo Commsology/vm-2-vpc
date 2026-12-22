@@ -41,7 +41,7 @@ export function gib(bytes: number): string {
   return `${(bytes / 2 ** 30).toFixed(1)} GiB`;
 }
 
-const moveSourceLabels: Record<string, string> = { vsphere: 'vSphere', veeam: 'Veeam', ova: 'OVA file', hyperv: 'Hyper-V', ocpv: 'OpenShift Virtualization' };
+const moveSourceLabels: Record<string, string> = { vsphere: 'vSphere', veeam: 'Veeam', ova: 'OVA file', image: 'Disk image', hyperv: 'Hyper-V', ocpv: 'OpenShift Virtualization' };
 
 /** The source of a move as the page says it. A plan with no source is a vSphere plan; an unknown source is shown as it is. */
 export const moveSourceLabel = (source: string | undefined): string => (!source ? 'vSphere' : (moveSourceLabels[source] ?? source));

@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // fakeDeps proposes a plan for each VM it knows, applying the request's mapping the way a mapping fills what the

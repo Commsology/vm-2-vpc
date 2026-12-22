@@ -66,7 +66,7 @@ func TestReadTableGPT(t *testing.T) {
 		if err != nil {
 			t.Fatalf("sector %d: %v", sector, err)
 		}
-		want := []Part{{Start: uint64(256 * sector), Length: uint64(256 * sector), FS: "ext4"}, {Start: uint64(512 * sector), Length: uint64(512 * sector), FS: ""}}
+		want := []Part{{Start: uint64(256 * sector), Length: uint64(256 * sector), FS: "ext4", Number: 1, Sector: sector}, {Start: uint64(512 * sector), Length: uint64(512 * sector), FS: "", Number: 2, Sector: sector}}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("sector %d: got %+v want %+v", sector, got, want)
 		}

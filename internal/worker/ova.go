@@ -11,9 +11,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classiccopy"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/ova"
+	"github.com/neil1taylor/vm-2-vpc/internal/classiccopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/ova"
 )
 
 // OVADisk is one disk of the OVA and the worker device its volume is: the member of the tar file to write, and where.
@@ -42,6 +42,11 @@ type OVAFetch struct {
 	// WholeDrive says each target is a bare metal drive that holds the stock image's data, so every byte up to the disk's
 	// size is written, zeros too (qemu-img convert -S 0). A volume is new and zero, so it is written sparse.
 	WholeDrive bool
+	// Format, when set, makes the fetch one of a disk image and not of an OVA: the downloaded file is the one disk, in this
+	// format (qcow2, vmdk, vpc, vhdx or raw: the names qemu-img uses), and Disks holds exactly one disk whose File is not
+	// read. VirtualBytes is the size its header gave the control side; the worker writes nothing if qemu-img reads another.
+	Format       string
+	VirtualBytes int64
 }
 
 var (
@@ -71,6 +76,19 @@ func (f OVAFetch) check() error {
 	}
 	if len(f.Disks) == 0 {
 		return fmt.Errorf("the OVA fetch names no disks")
+	}
+	if f.Format != "" {
+		switch f.Format {
+		case "qcow2", "vmdk", "vpc", "vhdx", "raw":
+		default:
+			return fmt.Errorf("the image format %q is not one the worker reads", f.Format)
+		}
+		if f.VirtualBytes <= 0 {
+			return fmt.Errorf("the image fetch does not say the size of the disk")
+		}
+		if len(f.Disks) != 1 {
+			return fmt.Errorf("an image fetch writes one disk, not %d", len(f.Disks))
+		}
 	}
 	for _, d := range f.Disks {
 		if !deviceRE.MatchString(d.Device) {
@@ -119,8 +137,13 @@ func (s *Session) StartOVAFetch(ctx context.Context, f OVAFetch) error {
 	if f.WholeDrive {
 		wholeDrive = "1"
 	}
+	virtualBytes := ""
+	if f.Format != "" {
+		virtualBytes = strconv.FormatInt(f.VirtualBytes, 10)
+	}
 	env := envHeader(map[string]string{"SHA256": f.SHA256, "TOTAL_BYTES": strconv.FormatInt(f.TotalBytes, 10),
-		"SCRATCH_BYTES": strconv.FormatInt(f.ScratchBytes, 10), "TARGET_DEVS": strings.Join(devs, " "), "WHOLE_DRIVE": wholeDrive})
+		"SCRATCH_BYTES": strconv.FormatInt(f.ScratchBytes, 10), "TARGET_DEVS": strings.Join(devs, " "), "WHOLE_DRIVE": wholeDrive,
+		"FORMAT": f.Format, "VIRTUAL_BYTES": virtualBytes})
 	if _, err := s.R.RunInput(ctx, env+string(body), strings.NewReader(in.String())); err != nil {
 		return fmt.Errorf("could not start the OVA fetch: %w", err)
 	}
@@ -184,6 +207,10 @@ func (c OVAStatus) Err() error {
 		return help.Errorf("ova-member-unsafe", lastLine(c.Tail))
 	case 10:
 		return help.Errorf("ova-fetch-address-changed", c.Tail)
+	case 11:
+		return help.Errorf("image-size-differs", lastLine(c.Tail))
+	case 12:
+		return help.Errorf("image-unsafe", lastLine(c.Tail))
 	}
 	return help.Errorf("ova-fetch-failed", c.ExitCode, c.Tail)
 }

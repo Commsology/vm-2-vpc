@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestinstall"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestinstall"
 )
 
 // fakeKernel stands in for the kernel: it keeps the control map, the stamp map and the counters in memory and pins by
@@ -227,6 +227,21 @@ func TestStartResumesAPinnedTrackerForTheSameDisks(t *testing.T) {
 	}
 	if g, _ := tr2.Generation(); g != 7 {
 		t.Fatalf("generation = %d, want the kernel's 7", g)
+	}
+}
+
+// A tracker that was loaded because none was pinned says so, so the agent can tell a reboot, which removes the pins, from a
+// restart of the agent alone (#940).
+func TestATrackerIsFreshWhenNothingWasPinnedAndNotWhenItWasResumed(t *testing.T) {
+	k, rec := &fakeKernel{}, &ledgerRecorder{}
+	tr, _ := Start(config(t, k, rec))
+	if !tr.Fresh() {
+		t.Fatal("a tracker loaded with nothing pinned is not fresh")
+	}
+	tr.Close()
+	tr2, _ := Start(config(t, k, rec))
+	if tr2.Fresh() {
+		t.Fatal("a resumed tracker is fresh")
 	}
 }
 

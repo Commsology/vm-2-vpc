@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 var krbEnv = with(fullEnv, "HYPERV_AUTH", "kerberos", "HYPERV_USERNAME", "svc-v2v", "HYPERV_KRB_REALM", "corp.example.com",

@@ -6,12 +6,16 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/pkgmirror"
+	"github.com/neil1taylor/vm-2-vpc/internal/pkgmirror"
 )
 
 // DriverCache is the folder on the worker that holds the network card driver packages from the fetch before switchover
 // to the install after the final pass (spec 3.7, D125).
 const DriverCache = "/scratch/v2v-bm-driver"
+
+// UEFICache is the folder that holds the packages of the BIOS to UEFI conversion (D358). It is not DriverCache, because
+// the fetch script empties the cache it is given first, and the driver packages fetched before must stay.
+const UEFICache = "/scratch/v2v-bm-uefi"
 
 // The driver step's modes: which packages it may add (plan nicDriver, spec 3.7).
 const (
@@ -40,6 +44,53 @@ var (
 // same-kernel no other kernel version may be fetched; under newer-kernel a newer kernel must be. facts is what
 // BareMetalCheck returned; when its kernel has ionic, nothing is fetched and nil is returned.
 func (s *Session) FetchDriverPackages(ctx context.Context, devs []string, root string, facts BareMetalFacts, pkgs []string, mode string, src PackageSources) ([]DriverPackage, error) {
+	if mode != DriverSameKernel && mode != DriverNewerKernel {
+		return nil, fmt.Errorf("unknown driver mode %q", mode)
+	}
+	if !kernelRE.MatchString(facts.Kernel) {
+		return nil, fmt.Errorf("the guest's kernel %q is not a kernel version", facts.Kernel)
+	}
+	if facts.HasIonic {
+		return nil, nil
+	}
+	return s.fetchPackages(ctx, devs, root, facts, pkgs, mode, DriverCache, src)
+}
+
+// FetchUEFIPackages fetches into UEFICache the packages that give a BIOS guest a UEFI boot loader (D358), before
+// switchover, as FetchDriverPackages fetches: pkgs are plain package names, and no package of another kernel may come
+// with them. It fetches whatever the kernel has.
+func (s *Session) FetchUEFIPackages(ctx context.Context, devs []string, root string, facts BareMetalFacts, pkgs []string, src PackageSources) ([]DriverPackage, error) {
+	return s.fetchPackages(ctx, devs, root, facts, pkgs, uefiMode, UEFICache, src)
+}
+
+// parseUEFIFetch reads the output of bm-driver-fetch.sh in mode uefi: the packages fetched, or, when the guest has every
+// package in names installed already (#860), an empty non-nil list.
+func parseUEFIFetch(out string, names []string) ([]DriverPackage, error) {
+	got, err := parseDriverFetch(out)
+	if err == nil || strings.Contains(out, "fetch-failed ") {
+		return got, err
+	}
+	present := map[string]bool{}
+	for _, l := range strings.Split(out, "\n") {
+		if w := strings.Fields(l); len(w) == 2 && w[0] == "present" {
+			present[w[1]] = true
+		}
+	}
+	for _, n := range names {
+		if !present[n] {
+			return nil, err
+		}
+	}
+	if len(present) != len(names) {
+		return nil, err
+	}
+	return []DriverPackage{}, nil
+}
+
+// uefiMode is the fetch script's mode for the packages of the BIOS to UEFI conversion.
+const uefiMode = "uefi"
+
+func (s *Session) fetchPackages(ctx context.Context, devs []string, root string, facts BareMetalFacts, pkgs []string, mode, cache string, src PackageSources) ([]DriverPackage, error) {
 	if len(devs) == 0 {
 		return nil, fmt.Errorf("no disk to read the guest's packages from")
 	}
@@ -49,13 +100,7 @@ func (s *Session) FetchDriverPackages(ctx context.Context, devs []string, root s
 		}
 	}
 	if _, err := RootArgs(root); err != nil {
-		return nil, fmt.Errorf("could not fetch the driver packages: %w", err)
-	}
-	if mode != DriverSameKernel && mode != DriverNewerKernel {
-		return nil, fmt.Errorf("unknown driver mode %q", mode)
-	}
-	if !kernelRE.MatchString(facts.Kernel) {
-		return nil, fmt.Errorf("the guest's kernel %q is not a kernel version", facts.Kernel)
+		return nil, fmt.Errorf("could not fetch the packages: %w", err)
 	}
 	names := make([]string, len(pkgs))
 	for i, p := range pkgs {
@@ -63,9 +108,6 @@ func (s *Session) FetchDriverPackages(ctx context.Context, devs []string, root s
 			return nil, fmt.Errorf("unsafe package name %q", p)
 		}
 		names[i] = strings.ReplaceAll(p, "{kernel}", facts.Kernel)
-	}
-	if facts.HasIonic {
-		return nil, nil
 	}
 	if facts.PackagesReason != "" {
 		return nil, fmt.Errorf("the guest's package sources could not be read: %s", facts.PackagesReason)
@@ -81,10 +123,13 @@ func (s *Session) FetchDriverPackages(ctx context.Context, devs []string, root s
 	if err != nil {
 		return nil, err
 	}
-	env := map[string]string{"DEVS": devPaths(devs), "ROOT": root, "PKGS": strings.Join(names, " "), "KERNEL": facts.Kernel, "NIC_DRIVER": mode, "CACHE": DriverCache, "KEYS_DIR": pkgmirror.KeysDir}
+	env := map[string]string{"DEVS": devPaths(devs), "ROOT": root, "PKGS": strings.Join(names, " "), "KERNEL": facts.Kernel, "NIC_DRIVER": mode, "CACHE": cache, "KEYS_DIR": pkgmirror.KeysDir, "PINNED_HOSTS": pkgmirror.PinEnv(res.Pins)}
 	out, err := s.R.RunInput(ctx, envHeader(env)+body, strings.NewReader(b64))
 	if err != nil {
-		return nil, fmt.Errorf("could not fetch the driver packages: %w", err)
+		return nil, fmt.Errorf("could not fetch the packages: %w", err)
+	}
+	if mode == uefiMode {
+		return parseUEFIFetch(out, names)
 	}
 	return parseDriverFetch(out)
 }
@@ -177,4 +222,69 @@ func driverFailure(out string) string {
 		return "the step reported " + v
 	}
 	return "the step reported nothing"
+}
+
+// UEFIInstall is the boot loader step of the conversion of a BIOS guest to UEFI boot (D358): the packages fetched into
+// UEFICache before switchover, installed in the guest with no network by fix-guest.sh before guest-fix.sh. A guest that
+// already has every boot loader package installed (#860) has none to fetch: AlreadyInstalled is set, Packages is empty, and
+// the step only puts the loader on the EFI partition.
+type UEFIInstall struct {
+	Packages         []DriverPackage
+	AlreadyInstalled bool
+}
+
+// uefiEnv checks u and returns the variables fix-guest.sh takes for it.
+func uefiEnv(u UEFIInstall) (map[string]string, error) {
+	if len(u.Packages) == 0 && !u.AlreadyInstalled {
+		return nil, fmt.Errorf("the boot loader step has no package to install")
+	}
+	if len(u.Packages) > 0 && u.AlreadyInstalled {
+		return nil, fmt.Errorf("the boot loader step has packages to install and also says the guest has them")
+	}
+	files := make([]string, len(u.Packages))
+	for i, p := range u.Packages {
+		if !debFileRE.MatchString(p.File) {
+			return nil, fmt.Errorf("unsafe package file %q", p.File)
+		}
+		files[i] = p.File
+	}
+	body, err := scripts.ReadFile("scripts/bm-uefi-install.sh")
+	if err != nil {
+		return nil, err
+	}
+	env := map[string]string{"UEFI_DIR": UEFICache, "UEFI_FILES": strings.Join(files, "\n"), "UEFI_SCRIPT": string(body)}
+	if u.AlreadyInstalled {
+		env["UEFI_PRESENT"] = "1"
+	}
+	return env, nil
+}
+
+// uefiFailure returns why the boot loader step failed, from fix-guest.sh's output, or an empty string when it reports the
+// loader installed.
+func uefiFailure(out string) string {
+	for _, l := range strings.Split(out, "\n") {
+		v, ok := strings.CutPrefix(strings.TrimSpace(l), "VVR_BM_UEFI=")
+		if !ok {
+			continue
+		}
+		if why, failed := strings.CutPrefix(v, "failed:"); failed {
+			return why
+		}
+		if v == "installed" {
+			return ""
+		}
+		return "the step reported " + v
+	}
+	return "the step reported nothing"
+}
+
+// bareMetalLoaderSkipped reports whether guest-fix.sh found no EFI system partition mounted for the fallback loader. It
+// is no failure for a guest that is not converted, but one that was converted has just had the partition mounted.
+func bareMetalLoaderSkipped(out string) string {
+	for _, l := range strings.Split(out, "\n") {
+		if why, ok := strings.CutPrefix(strings.TrimSpace(l), "VVR_BM_LOADER=skipped:"); ok {
+			return why
+		}
+	}
+	return ""
 }

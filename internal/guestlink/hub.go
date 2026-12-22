@@ -15,6 +15,8 @@ type Update struct {
 	Report Report `json:"report"`
 	Done   bool   `json:"done,omitempty"`
 	Error  string `json:"error,omitempty"`
+	// Release marks the answer to a release command, which the agent gives at once even while a stop runs.
+	Release bool `json:"release,omitempty"`
 }
 
 // Status is what the worker knows of the command the agent is running: still running, or ended, with the agent's error text
@@ -25,6 +27,10 @@ type Status struct {
 	Error   string
 	Report  Report
 }
+
+// LinkEnded is the Error of a command whose agent dropped the control link before the command ended: the agent was killed, or
+// restarted, or the link broke. The agent keeps its state in files, and a restarted one dials in again (#881).
+const LinkEnded = "the agent's control link ended before the command did"
 
 // Hub is the worker's side of one move's link: it applies the data streams to the receiver and runs the one control stream.
 type Hub struct {
@@ -37,8 +43,10 @@ type Hub struct {
 	ctrl    net.Conn
 	cond    chan struct{} // closed and replaced when a control stream arrives
 	running bool
-	errText string
-	report  Report
+	// releasing counts the releases passed to the agent while a stop ran, whose answers say nothing of the stop
+	releasing int
+	errText   string
+	report    Report
 }
 
 // NewHub returns a hub for the move that writes through rcv.
@@ -97,17 +105,17 @@ func (h *Hub) serveControl(c net.Conn) {
 	if h.ctrl != nil {
 		h.ctrl.Close() // a new agent link replaces the old one
 	}
-	h.ctrl = c
+	h.ctrl, h.releasing = c, 0
 	close(h.cond)
 	h.cond = make(chan struct{})
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
 		if h.ctrl == c {
-			h.ctrl = nil
+			h.ctrl, h.releasing = nil, 0
 			if h.running {
 				h.running = false
-				h.errText = "the agent's control link ended before the command did"
+				h.errText = LinkEnded
 			}
 		}
 		h.mu.Unlock()
@@ -125,6 +133,11 @@ func (h *Hub) serveControl(c net.Conn) {
 			return
 		}
 		h.mu.Lock()
+		if u.Release && h.releasing > 0 {
+			h.releasing--
+			h.mu.Unlock()
+			continue
+		}
 		h.report = u.Report
 		if u.Done {
 			h.running = false
@@ -155,7 +168,9 @@ func (h *Hub) WaitConnected(ctx context.Context, wait time.Duration) error {
 	}
 }
 
-// Start sends cmd to the agent. One command runs at a time.
+// Start sends cmd to the agent. One command runs at a time, except that a release is passed on while a stop runs: the agent
+// answers it under the lock that decides whether the stop is still held, so it thaws a stop that can be taken back and leaves
+// one that was confirmed (#915). The answer to that release is counted and dropped, so it does not end the stop.
 func (h *Hub) Start(cmd Command) error {
 	j, err := json.Marshal(cmd)
 	if err != nil {
@@ -167,7 +182,14 @@ func (h *Hub) Start(cmd Command) error {
 		return errors.New("the agent is not connected")
 	}
 	if h.running {
-		return errors.New("the agent's last command is still running")
+		if cmd.Op != OpRelease {
+			return errors.New("the agent's last command is still running")
+		}
+		if err := WriteFrame(h.ctrl, Frame{Type: TControl, Payload: j}); err != nil {
+			return err
+		}
+		h.releasing++
+		return nil
 	}
 	if err := WriteFrame(h.ctrl, Frame{Type: TControl, Payload: j}); err != nil {
 		return err

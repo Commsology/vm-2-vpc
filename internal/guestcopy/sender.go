@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
 )
 
 // Link is the agent's end of one stream to the worker: frames out, replies in.

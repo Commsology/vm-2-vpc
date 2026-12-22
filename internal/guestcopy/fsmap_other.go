@@ -3,7 +3,9 @@
 package guestcopy
 
 // Fsmap has no kernel to ask outside Linux, so every filesystem is read whole.
-type Fsmap struct{}
+type Fsmap struct {
+	Note func(line string)
+}
 
 // Used implements FSMapper.
 func (Fsmap) Used(Partition) ([]Extent, error) { return nil, noFsmap("this system is not Linux") }

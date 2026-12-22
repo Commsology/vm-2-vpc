@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vbr"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/vbr"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // fakeVBR is VBR: it holds the restore point's disks and the mounts it presents.

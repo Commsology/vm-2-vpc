@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // bareMetalLister is the bare metal calls of a region's client, which the profile list needs beyond VPCLister.

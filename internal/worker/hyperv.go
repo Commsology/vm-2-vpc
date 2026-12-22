@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // HyperVDisk is one disk of a Hyper-V VM and the worker device its volume is.

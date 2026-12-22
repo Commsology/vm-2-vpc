@@ -15,28 +15,28 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vsphere"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
+	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classic"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classicimage"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/engine"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestpush"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestrecv"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/hook"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/hyperv"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/objectstore"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/ocpv"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/pkgmirror"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/source"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vbr"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/classic"
+	"github.com/neil1taylor/vm-2-vpc/internal/classicimage"
+	"github.com/neil1taylor/vm-2-vpc/internal/engine"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestpush"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestrecv"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/hook"
+	"github.com/neil1taylor/vm-2-vpc/internal/hyperv"
+	"github.com/neil1taylor/vm-2-vpc/internal/objectstore"
+	"github.com/neil1taylor/vm-2-vpc/internal/ocpv"
+	"github.com/neil1taylor/vm-2-vpc/internal/pkgmirror"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/source"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vbr"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // VMSource is the vSphere side a move needs: the engine's source and the lookup of a VM by name.
@@ -101,12 +101,17 @@ type Deps struct {
 	// NewClassicEngine is the engine of a Classic move: the Classic account and its rescue login, IBM Cloud, no vCenter and
 	// no VBR. The source is nil when the settings are not there, which only a record being ended or released can do.
 	NewClassicEngine func(src *engine.ClassicSource, v vpc.Client, st *store.FileStore) Mover
+	// NewKVM logs in to the KVM or Proxmox host of a libvirt or proxmox plan; nil logs in over SSH with the key and
+	// known-hosts file that KVM_SSH_KEY and KVM_SSH_KNOWN_HOSTS name.
+	NewKVM func(ctx context.Context, target string) (KVMHost, error)
 	// NewHyperV connects to the Hyper-V host of a Hyper-V plan.
 	NewHyperV func(cfg hyperv.Config) (HyperV, error)
 	// NewOCPV connects to the cluster of an OpenShift Virtualization plan.
 	NewOCPV func(cfg ocpv.Config) (OCPV, error)
 	// NewClassic connects to the Classic account of a Classic plan.
 	NewClassic func(cfg classic.Config) (Classic, error)
+	// AccountCache keeps the account each Classic source reads; nil keeps nothing, so every call asks Classic.
+	AccountCache *AccountCache
 	// NewClassicImage makes the image calls of the Classic account (cfg.COSAPIKey is the key Classic exports with), and
 	// NewObjectStore the client of the Object Storage instance in the region of the move; a plan that reads by image needs both.
 	NewClassicImage func(cfg classic.Config) (engine.ClassicImageAPI, error)
@@ -295,7 +300,7 @@ func classicDeps(src *engine.ClassicSource, v vpc.Client, st *store.FileStore, r
 	d := bareMetalDeps(v)
 	d.Classic, d.VPC, d.Store, d.WorkerSubnet = src, v, st, workerSubnet()
 	d.Dial, d.Probe, d.HostKey, d.Redact, d.ReadKeys, d.Hooks = dialWorker, probe, hostKey, redact, DiskKeyReader(st.Dir()), engine.DirHooks{Dir: hook.Dir(st.Dir())}
-	d.GuestLinux, d.AgentFiles = embeddedGuest(), AgentFiles(st.Dir())
+	d.GuestLinux, d.GuestWindows, d.AgentFiles = embeddedGuest(), embeddedGuestWindows(), AgentFiles(st.Dir())
 	d.Reader, d.AgentCutover = embeddedReader(), engine.AgentStopper{}
 	return d
 }
@@ -319,7 +324,7 @@ func (w liveWorker) StartAgentReceiver(ctx context.Context, job engine.AgentRece
 	for i, d := range job.Disks {
 		disks[i] = guestrecv.DiskJob{Device: "/dev/" + strings.TrimPrefix(d.Device, "/dev/"), SkipZeros: d.SkipZeros, Size: d.Size}
 	}
-	info, err := w.Session.StartAgentReceiver(ctx, guestrecv.Job{MoveID: job.MoveID, Addr: ":" + strconv.Itoa(job.Port), Disks: disks, Rehash: job.Rehash})
+	info, err := w.Session.StartAgentReceiver(ctx, guestrecv.Job{MoveID: job.MoveID, Addr: ":" + strconv.Itoa(job.Port), Disks: disks, Rehash: job.Rehash, KeepTails: job.KeepTails})
 	return info.Fingerprint, err
 }
 
@@ -462,6 +467,14 @@ func (d Deps) Prepare(ctx context.Context, p plan.Plan, ref *store.SourceRef) (M
 }
 
 func (d Deps) prepare(ctx context.Context, kind, region string) (Mover, error) {
+	if kind == plan.SourceMachine {
+		// the agent the customer installed is the only way to the machine: no source account, only the agent's dependencies
+		cloud, err := d.vpcClient(region)
+		if err != nil {
+			return nil, err
+		}
+		return d.NewClassicEngine(nil, cloud, d.Store), nil
+	}
 	if kind == plan.SourceClassicVSI || kind == plan.SourceClassicBM {
 		// the worker reads the disks from the server's rescue system: no vCenter, no VBR and no reader to upload
 		cfg, err := d.classicConfig("a Classic plan")
@@ -510,7 +523,7 @@ func (d Deps) prepare(ctx context.Context, kind, region string) (Mover, error) {
 		}
 		return d.NewOCPVEngine(src, cloud, d.Store), nil
 	}
-	if kind == plan.SourceOVA {
+	if kind == plan.SourceOVA || kind == plan.SourceImage {
 		// the worker fetches the file itself: no vCenter, no VBR and no reader to upload
 		cloud, err := d.vpcClient(region)
 		if err != nil {
@@ -666,7 +679,7 @@ func (d Deps) cancelCold(ctx context.Context, rec store.Record, log func(string)
 		return store.Record{}, help.Errorf("move-cancel-failed", id, err)
 	}
 	var mover Mover
-	if kind := rec.Plan.SourceKind(); kind == plan.SourceVeeam || kind == plan.SourceOVA || kind == plan.SourceHyperV || kind == plan.SourceOCPV || rec.Plan.IsClassic() {
+	if kind := rec.Plan.SourceKind(); kind == plan.SourceVeeam || rec.Plan.IsFile() || kind == plan.SourceHyperV || kind == plan.SourceOCPV || rec.Plan.IsClassic() || rec.Plan.IsMachine() {
 		if mover, err = d.recordEngine(rec, cloud); err != nil {
 			return store.Record{}, help.Errorf("move-cancel-failed", id, err)
 		}
@@ -751,6 +764,10 @@ func (d Deps) recordEngine(rec store.Record, cloud vpc.Client) (Mover, error) {
 		}
 		return d.NewHyperVEngine(src, cloud, d.Store), nil
 	}
+	if rec.Plan.IsMachine() {
+		// the engine has no account to put a machine back with: the record says the customer powers it on
+		return d.NewClassicEngine(nil, cloud, d.Store), nil
+	}
 	if rec.Plan.IsClassic() {
 		// the engine puts the server back when a move the tool stopped it for is cancelled; without the settings it has no
 		// account to do that with, and says so in the record instead
@@ -769,7 +786,7 @@ func (d Deps) recordEngine(rec store.Record, cloud vpc.Client) (Mover, error) {
 		}
 		return d.NewOCPVEngine(src, cloud, d.Store), nil
 	}
-	if rec.Plan.SourceKind() == plan.SourceOVA {
+	if rec.Plan.IsFile() {
 		return d.NewOVAEngine(cloud, d.Store), nil
 	}
 	if rec.Plan.SourceKind() != plan.SourceVeeam {

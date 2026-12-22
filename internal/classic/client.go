@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // Kind says which Classic service a server belongs to.
@@ -534,4 +534,87 @@ func errorText(body []byte) string {
 		e.Error = e.Error[:300]
 	}
 	return e.Error
+}
+
+// Summary is one line of an account listing: enough to choose a server by, from one call for the whole account. It holds no
+// password. A bare metal summary has no power state, because Classic gives that one server at a time.
+type Summary struct {
+	ID         int
+	Hostname   string
+	Domain     string
+	Datacenter string
+	OS         string
+	Cores      int
+	MemoryMB   int
+	// Disks and DiskBytes count the disks a virtual server holds, without its configuration disk and any CD device, and
+	// the physical drives of a bare metal server.
+	Disks      int
+	DiskBytes  int64
+	PowerState PowerState
+	PrivateIP  string
+	PublicIP   string
+}
+
+const (
+	listVSIMask = "mask[id,hostname,domain,maxCpu,maxMemory,datacenter[name],powerState[keyName]," +
+		"operatingSystem[softwareLicense[softwareDescription[longDescription]]]," +
+		"blockDevices[device,mountType,diskImage[name,capacity,units,description]],primaryIpAddress,primaryBackendIpAddress]"
+	listHardwareMask = "mask[id,hostname,domain,processorPhysicalCoreAmount,memoryCapacity,datacenter[name]," +
+		"operatingSystem[softwareLicense[softwareDescription[longDescription]]],hardDrives[capacity],primaryIpAddress,primaryBackendIpAddress]"
+)
+
+// List reads up to limit servers of the account, in the order Classic gives them. more is true when the account has more
+// than limit. It asks for limit+1 servers in one call and keeps limit of them.
+func (c *Client) List(ctx context.Context, kind Kind, limit int) (servers []Summary, more bool, err error) {
+	call, mask := "/SoftLayer_Account/getVirtualGuests", listVSIMask
+	if kind == BareMetal {
+		call, mask = "/SoftLayer_Account/getHardware", listHardwareMask
+	}
+	var found []apiServer
+	q := url.Values{"objectMask": {mask}, "resultLimit": {"0," + strconv.Itoa(limit+1)}}
+	if err := c.get(ctx, call, q, &found); err != nil {
+		return nil, false, err
+	}
+	if len(found) > limit {
+		found, more = found[:limit], true
+	}
+	servers = []Summary{}
+	for _, a := range found {
+		s := Summary{ID: a.ID, Hostname: a.Hostname, Domain: a.Domain, Datacenter: a.Datacenter.Name,
+			OS:        a.OperatingSystem.SoftwareLicense.SoftwareDescription.LongDescription,
+			PrivateIP: a.PrimaryBackendIPAddress, PublicIP: a.PrimaryIPAddress}
+		if kind == BareMetal {
+			s.Cores, s.MemoryMB = a.PhysicalCores, a.MemoryCapacity*1024
+			for _, d := range a.HardDrives {
+				s.Disks++
+				s.DiskBytes += driveBytes(d.Capacity)
+			}
+		} else {
+			s.Cores, s.MemoryMB, s.PowerState = a.MaxCPU, a.MaxMemory, powerOf(a.PowerState.KeyName)
+			for _, b := range a.BlockDevices {
+				size := bytesOf(b.DiskImage.Capacity, b.DiskImage.Units)
+				if strings.EqualFold(b.MountType, "CD") || isConfigDisk(b.Device, b.DiskImage.Name, b.DiskImage.Description, size) {
+					continue
+				}
+				s.Disks++
+				s.DiskBytes += size
+			}
+		}
+		servers = append(servers, s)
+	}
+	return servers, more, nil
+}
+
+// Account is the IBM Cloud account a Classic key reads: its number and the company name Classic records for it.
+type Account struct {
+	ID          int    `json:"id"`
+	CompanyName string `json:"companyName"`
+}
+
+// Account reads the identity of the account the key belongs to, so a person with several Classic sources can tell which
+// account each one reads. It asks for the id and the company name only.
+func (c *Client) Account(ctx context.Context) (Account, error) {
+	var a Account
+	err := c.get(ctx, "/SoftLayer_Account/getObject", url.Values{"objectMask": {"mask[id,companyName]"}}, &a)
+	return a, err
 }

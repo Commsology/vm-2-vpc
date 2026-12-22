@@ -50,7 +50,7 @@ export IC_API_KEY=<your API key>
 - A Classic bare metal server that runs Linux, is started, and has its root password recorded in Classic. [Check a plan to move a Classic server with v2v on IBM Cloud](classic-moves.md) lists what refuses a plan. A Windows bare metal server is refused.
 - A decision about the target. A Classic source moves to a VPC virtual server only. The plan for a VPC bare metal server as the target is refused with the message "a move onto a bare metal server reads only from these sources so far: hyperv, ocpv, ova, vsphere".
 
-The Classic server in this page is `v2v-lab-lbm`, Ubuntu 24.04 with UEFI firmware, in the Frankfurt data centre `fra02`. Its Classic id is 3152744. Its two 4 TB drives sit behind a hardware RAID 1 volume, so the system sees one disk of 4,000,225,165,312 bytes. The VPC is `v2v-lab-vpc`, zone `eu-de-3`, in resource group `vsphere-2-vpc-rg`.
+The Classic server in this page is `v2v-lab-lbm`, Ubuntu 24.04 with UEFI firmware, in the Frankfurt data centre `fra02`. Its Classic id is 0000001. Its two 4 TB drives sit behind a hardware RAID 1 volume, so the system sees one disk of 4,000,225,165,312 bytes. The VPC is `v2v-lab-vpc`, zone `eu-de-3`, in resource group `vsphere-2-vpc-rg`.
 
 ## Step 1: Record the checksums on the Classic server
 
@@ -95,7 +95,7 @@ sda    4000225165312
 `v2vd` saves every plan it makes, and the web interface lists the saved plans. Make the plan with the command. Each option names one thing:
 
 - `--source classic-bm` reads the server from the Classic API.
-- `--vm 3152744` is the Classic id of the server.
+- `--vm 0000001` is the Classic id of the server.
 - `--profile bx3d-8x40` is the size of the new virtual server. Without it the plan proposes the smallest profile that covers the server's CPU and memory, which for this server is a 48-core size.
 - `--subnet`, `--security-group` and `--ssh-key` name the subnet of the new server, the security group of the new server and the worker, and the SSH key of the region.
 - `--worker-prebuilt` says that the worker image already holds every package.
@@ -104,7 +104,7 @@ sda    4000225165312
 
 ```sh
 mkdir -p plans
-v2v plan --source classic-bm --vm 3152744 --profile bx3d-8x40 --subnet v2v-lab-subnet --security-group v2v-lab-sg --ssh-key v2v-lab-key --worker-prebuilt --tag project:vsphere-2-vpc -o plans/classic-lbm-p3.yaml
+v2v plan --source classic-bm --vm 0000001 --profile bx3d-8x40 --subnet v2v-lab-subnet --security-group v2v-lab-sg --ssh-key v2v-lab-key --worker-prebuilt --tag project:vsphere-2-vpc -o plans/classic-lbm-p3.yaml
 ```
 
 The command checks the plan and prints four warnings and the line that names the plan file. The plan has one disk, `device-0` of 4.0 TB, because the system sees the RAID volume as one disk. The time warning gives the time if the whole disk were read, and says that a mostly empty ext4 disk takes a fraction of that. The angle-bracket values in the output replace values that were removed from the page:
@@ -231,13 +231,13 @@ steps:
   10-confirm     47s
   11-finish      1s
 resources:
-  ssh-key   v2v-c4b7d804-key             deleted      r010-a97958da-2b36-47e3-af77-4ac3d4526efe
+  ssh-key   v2v-c4b7d804-key             deleted      r010-00000000-0000-4000-8000-000000000106
   volume    v2v-c4b7d804-worker-boot     deleted      
-  reserved-ip v2v-c4b7d804-worker-ip       deleted      02d7-ed4dcffa-07cb-4447-b502-7750fe53387e
-  instance  v2v-c4b7d804-worker          deleted      02d7_f87a0c51-1b55-49b1-88a9-7d2a26872b58
-  volume    v2v-c4b7d804-boot            kept         r010-ceeef0c9-a0bf-4b04-8f62-f18166935730
-  instance  v2v-c4b7d804-tmp             deleted      02d7_ab382f20-8c5b-4557-b036-815ba16c7b0d
-  instance  v2v-lab-lbm                  kept         02d7_bfa76760-5fa1-477a-b0f8-cf7fc23ba567
+  reserved-ip v2v-c4b7d804-worker-ip       deleted      02d7-00000000-0000-4000-8000-000000000107
+  instance  v2v-c4b7d804-worker          deleted      02d7_00000000-0000-4000-8000-000000000108
+  volume    v2v-c4b7d804-boot            kept         r010-00000000-0000-4000-8000-000000000109
+  instance  v2v-c4b7d804-tmp             deleted      02d7_00000000-0000-4000-8000-000000000110
+  instance  v2v-lab-lbm                  kept         02d7_00000000-0000-4000-8000-000000000111
 note: the Classic server v2v-lab-lbm was stopped (stopped) and started into its rescue system
 note: disk device-0 of the Classic server was read from its rescue system and written, 4000225165312 bytes
 note: the volume was cleared after the data of disk device-0 (2097152 bytes zeroed), so nothing an earlier user of the storage left there is read as part of the guest
@@ -300,7 +300,7 @@ No file under `/home`, `/opt` or `/usr/local` differs. The Classic server holds 
 After a successful move the tool powers the Classic server off, so that two copies of the guest never run. The server stays off until you start it. Powering off discards the rescue system, so the next power on starts the server's own system. The Classic server still bills until its owner cancels it in Classic. The tool never cancels it. Start it only if you need it, for example to compare files:
 
 ```sh
-ibmcloud sl hardware power-on 3152744
+ibmcloud sl hardware power-on 0000001
 ```
 
 The server answered over SSH after about 6 minutes. Run the command from Step 1 again and write the result to `after.sha`. The 928 checksums equal the list from Step 1, so the move did not change the Classic server's disk.

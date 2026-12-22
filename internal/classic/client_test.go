@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // The answers below are shaped like the Classic REST API's answers to the object masks the client asks for. Every value
@@ -544,5 +544,93 @@ func TestDescribeAsksForTheStorageGroupsOfABareMetalServer(t *testing.T) {
 	defer f.mu.Unlock()
 	if q, _ := url.QueryUnescape(f.requests[0].URL.RawQuery); !strings.Contains(q, "storageGroups[") {
 		t.Fatalf("the mask does not ask for the storage groups: %s", q)
+	}
+}
+
+const listVSIAnswer = `[
+{"id":1001,"hostname":"web01","domain":"example.test","maxCpu":4,"maxMemory":8192,"datacenter":{"name":"fra02"},"powerState":{"keyName":"RUNNING"},
+ "operatingSystem":{"softwareLicense":{"softwareDescription":{"referenceCode":"UBUNTU_22_64","longDescription":"Ubuntu 22.04-64 Minimal for VSI"}}},
+ "blockDevices":[{"device":"0","diskImage":{"name":"web01-boot","capacity":25,"units":"GB"}},
+  {"device":"1","mountType":"CD","diskImage":{"name":"rescue","capacity":1,"units":"GB"}},
+  {"device":"2","diskImage":{"name":"web01-data","capacity":100,"units":"GB"}},
+  {"device":"3","diskImage":{"name":"web01-metadata","capacity":64,"units":"MB"}}],
+ "primaryIpAddress":"203.0.113.10","primaryBackendIpAddress":"10.118.0.10"},
+{"id":1002,"hostname":"web02","domain":"example.test","maxCpu":2,"maxMemory":4096,"datacenter":{"name":"fra02"},"powerState":{"keyName":"HALTED"},
+ "blockDevices":[],"primaryBackendIpAddress":"10.118.0.11"}]`
+
+func TestListVirtualServersSummarisesEachServerWithOneCall(t *testing.T) {
+	f := standardAPI()
+	f.answers["SoftLayer_Account/getVirtualGuests"] = listVSIAnswer
+	got, more, err := newTestClient(t, f).List(t.Context(), VirtualServer, 500)
+	if err != nil || more || len(got) != 2 || len(f.requests) != 1 {
+		t.Fatalf("%v more %v %d requests %+v", err, more, len(f.requests), got)
+	}
+	want := Summary{ID: 1001, Hostname: "web01", Domain: "example.test", Datacenter: "fra02", OS: "Ubuntu 22.04-64 Minimal for VSI", Cores: 4, MemoryMB: 8192,
+		Disks: 2, DiskBytes: 125 << 30, PowerState: PowerOn, PrivateIP: "10.118.0.10", PublicIP: "203.0.113.10"}
+	if got[0] != want {
+		t.Fatalf("%+v, want %+v", got[0], want)
+	}
+	if got[1].PowerState != PowerOff || got[1].PublicIP != "" || got[1].Disks != 0 {
+		t.Fatalf("%+v", got[1])
+	}
+	r := f.requests[0]
+	if r.Method != http.MethodGet || r.URL.Query().Get("resultLimit") != "0,501" || strings.Contains(r.URL.Query().Get("objectMask"), "passwords") {
+		t.Fatalf("%s %s", r.Method, r.URL.RawQuery)
+	}
+}
+
+func TestListSaysWhenTheAccountHasMoreServersThanTheLimit(t *testing.T) {
+	f := standardAPI()
+	f.answers["SoftLayer_Account/getVirtualGuests"] = listVSIAnswer
+	got, more, err := newTestClient(t, f).List(t.Context(), VirtualServer, 1)
+	if err != nil || !more || len(got) != 1 || got[0].ID != 1001 {
+		t.Fatalf("%v more %v %+v", err, more, got)
+	}
+}
+
+func TestListBareMetalServersSumsTheDrivesAndLeavesPowerUnknown(t *testing.T) {
+	f := standardAPI()
+	f.answers["SoftLayer_Account/getHardware"] = `[` + bmAnswer + `]`
+	got, more, err := newTestClient(t, f).List(t.Context(), BareMetal, 500)
+	if err != nil || more || len(got) != 1 {
+		t.Fatalf("%v %v %+v", err, more, got)
+	}
+	g := got[0]
+	if g.ID != 2002 || g.Cores != 16 || g.MemoryMB != 64*1024 || g.Disks != 2 || g.DiskBytes != 1920*1_000_000_000 || g.PowerState != "" || len(f.requests) != 1 {
+		t.Fatalf("%+v requests %d", g, len(f.requests))
+	}
+}
+
+func TestListOfAnEmptyAccountIsAnEmptyListAndAFailureNeverCarriesTheKey(t *testing.T) {
+	f := standardAPI()
+	f.answers["SoftLayer_Account/getVirtualGuests"] = `[]`
+	if got, more, err := newTestClient(t, f).List(t.Context(), VirtualServer, 500); err != nil || more || len(got) != 0 {
+		t.Fatalf("%v %v %+v", err, more, got)
+	}
+	f.status = http.StatusInternalServerError
+	_, _, err := newTestClient(t, f).List(t.Context(), VirtualServer, 500)
+	if help.CodeOf(err) != "classic-request-failed" || strings.Contains(err.Error(), testKey) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestAccountReadsTheIdAndCompanyNameWithOneCall(t *testing.T) {
+	f := standardAPI()
+	f.answers["SoftLayer_Account/getObject"] = `{"id":1234567,"companyName":"Example Company"}`
+	got, err := newTestClient(t, f).Account(t.Context())
+	if err != nil || got != (Account{ID: 1234567, CompanyName: "Example Company"}) || len(f.requests) != 1 {
+		t.Fatalf("%v %+v %d requests", err, got, len(f.requests))
+	}
+	if m := f.requests[0].URL.Query().Get("objectMask"); m != "mask[id,companyName]" {
+		t.Fatalf("mask %q", m)
+	}
+}
+
+func TestAccountFailureNeverCarriesTheKey(t *testing.T) {
+	f := standardAPI()
+	f.status = http.StatusInternalServerError
+	_, err := newTestClient(t, f).Account(t.Context())
+	if help.CodeOf(err) != "classic-request-failed" || strings.Contains(err.Error(), testKey) {
+		t.Fatalf("%v", err)
 	}
 }

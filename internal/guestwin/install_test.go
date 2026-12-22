@@ -1,6 +1,7 @@
 package guestwin
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,8 +9,9 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestinstall"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestinstall"
 )
 
 type fakeFS struct {
@@ -19,7 +21,11 @@ type fakeFS struct {
 	inUse       map[string]bool // files that are a running program
 	deferred    []string
 	untrusted   error // what CheckFolder says about an existing folder
-	mkdirs      int
+	// untrustedAfterMkdir is what CheckFolder says about a folder this fake made, as when its access list is not as asked
+	untrustedAfterMkdir error
+	mkdirs              int
+	beforeWrite         func()
+	writeErr            error // what WriteFile says, as when Defender refuses the write
 }
 
 func newFS() *fakeFS {
@@ -27,7 +33,12 @@ func newFS() *fakeFS {
 }
 
 func (f *fakeFS) Exists(p string) (bool, error) { return f.dirs[p] || f.files[p], nil }
-func (f *fakeFS) CheckFolder(p string) error    { return f.untrusted }
+func (f *fakeFS) CheckFolder(p string) error {
+	if f.untrusted != nil {
+		return f.untrusted
+	}
+	return f.untrustedAfterMkdir
+}
 func (f *fakeFS) MkdirNew(p string) error {
 	f.mkdirs++
 	if f.dirs[p] {
@@ -38,6 +49,15 @@ func (f *fakeFS) MkdirNew(p string) error {
 	return nil
 }
 func (f *fakeFS) WriteFile(p string, b []byte) error {
+	if f.beforeWrite != nil && strings.HasSuffix(p, BinaryName) {
+		f.beforeWrite()
+	}
+	if f.writeErr != nil && strings.HasSuffix(p, BinaryName) {
+		return f.writeErr
+	}
+	if f.inUse[p] {
+		return ErrInUse
+	}
 	f.files[p], f.data[p] = true, b
 	return nil
 }
@@ -86,14 +106,42 @@ type fakeServices struct {
 	created map[string]string // name to program
 	args    map[string][]string
 	running map[string]bool
+	policy  map[string]RecoveryPolicy
+	// forget makes the service manager keep no recovery settings, as a manager that ignored them would
+	forget bool
+	// creates and stops count the calls; onStop runs when a service is stopped
+	creates, stops int
+	onStop         func()
 }
 
+func (s *fakeServices) SetRecovery(name string, p RecoveryPolicy) error {
+	if s.policy == nil {
+		s.policy = map[string]RecoveryPolicy{}
+	}
+	if !s.forget {
+		s.policy[name] = p
+	}
+	return nil
+}
+func (s *fakeServices) Recovery(name string) (RecoveryPolicy, error) { return s.policy[name], nil }
+
 func (s *fakeServices) Create(name, display, exe string, args ...string) error {
+	s.creates++
+	if _, ok := s.created[name]; ok {
+		return errors.New("the service already exists")
+	}
 	s.created[name], s.args[name] = exe, args
 	return nil
 }
 func (s *fakeServices) Start(name string) error { s.running[name] = true; return nil }
-func (s *fakeServices) Stop(name string) error  { delete(s.running, name); return nil }
+func (s *fakeServices) Stop(name string) error {
+	s.stops++
+	delete(s.running, name)
+	if s.onStop != nil {
+		s.onStop()
+	}
+	return nil
+}
 func (s *fakeServices) Delete(name string) error {
 	delete(s.created, name)
 	return nil
@@ -116,20 +164,30 @@ func (j *fakeJournals) Create(v string) error {
 }
 func (j *fakeJournals) Delete(v string) error { delete(j.active, v); return nil }
 
+type fakeFence struct {
+	offs int
+	err  error
+}
+
+func (f *fakeFence) Off() error { f.offs++; return f.err }
+
 type installRig struct {
-	fs   *fakeFS
-	svc  *fakeServices
-	sess *fakeSession
-	jr   *fakeJournals
-	o    Options
+	fence *fakeFence
+	fs    *fakeFS
+	svc   *fakeServices
+	sess  *fakeSession
+	jr    *fakeJournals
+	o     Options
 }
 
 func newInstallRig() *installRig {
 	r := &installRig{fs: newFS(), svc: &fakeServices{created: map[string]string{}, args: map[string][]string{}, running: map[string]bool{}}}
 	r.sess = &fakeSession{src: &fakeSource{files: map[string][]Event{}}}
 	r.jr = &fakeJournals{active: map[string]bool{"C:": true}} // C: had a journal before the agent came; E: had none
+	r.fence = &fakeFence{}
 	r.o = Options{
-		Dir: `C:\ProgramData\v2v-guest`, Binary: []byte("per-move file"), Services: r.svc, FS: r.fs, Session: r.sess, Journals: r.jr,
+		Fence: r.fence,
+		Dir:   `C:\ProgramData\v2v-guest`, Binary: []byte("per-move file"), Services: r.svc, FS: r.fs, Session: r.sess, Journals: r.jr,
 		IsAdmin: func() bool { return true },
 		Version: func() (uint32, uint32, uint32) { return 10, 0, 17763 },
 	}
@@ -200,6 +258,23 @@ func TestInstallRefusesADataFolderThatExistsAndWasNotMadeByTheAgent(t *testing.T
 	}
 	if len(r.svc.created) != 0 || len(r.fs.restricted) != 0 || len(r.fs.files) != 0 {
 		t.Fatal("a refused install changed something")
+	}
+}
+
+// A removed agent leaves its program file until the next restart (Windows cannot delete the file of the program that removes it, #910).
+// Installing over that leftover would have the pending delete remove the new program at the next restart, so the install refuses,
+// before it changes anything, and says to restart the server first.
+func TestInstallOverTheLeftoverOfARemovedAgentSaysToRestartTheServerFirst(t *testing.T) {
+	r := newInstallRig()
+	r.fs.dirs[r.o.Dir] = true
+	bin := filepath.Join(r.o.Dir, BinaryName)
+	r.fs.files[bin], r.fs.data[bin] = true, []byte("old program")
+	_, err := Install(r.o)
+	if err == nil || !strings.Contains(err.Error(), "restart the server") || !strings.Contains(err.Error(), BinaryName) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(r.svc.created) != 0 || len(r.fs.restricted) != 0 || string(r.fs.data[bin]) != "old program" {
+		t.Fatalf("a refused install changed something: %v", r.everything())
 	}
 }
 
@@ -349,5 +424,134 @@ func TestAnObjectOfAnUnknownKindIsAnError(t *testing.T) {
 	}
 	if _, err := Uninstall(r.o); err == nil || !strings.Contains(err.Error(), "registry") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTheServiceRestartsAfterItsProcessIsKilledWithGrowingPausesAndAgainAfterAFailureExit(t *testing.T) {
+	r := newInstallRig()
+	if _, err := Install(r.o); err != nil {
+		t.Fatal(err)
+	}
+	p := r.svc.policy[ServiceName]
+	want := []time.Duration{2 * time.Second, 10 * time.Second, time.Minute}
+	if !slices.Equal(p.Restart, want) {
+		t.Fatalf("restart after %v, want %v: the SCM repeats the last action for every later failure (cited), so a crash loop is a restart a minute, not every two seconds", p.Restart, want)
+	}
+	if p.ResetSeconds != 86400 {
+		t.Fatalf("the failure count resets after %d s", p.ResetSeconds)
+	}
+	if !p.OnNonCrash {
+		t.Fatal("Execute returns an error exit for a move file it cannot use or a tracker it cannot open: that is a stop with a non-zero exit code, which only restarts when the flag is set (cited, SERVICE_FAILURE_ACTIONS_FLAG)")
+	}
+}
+
+func TestInstallFailsWhenTheServiceManagerDidNotKeepTheRecoveryActions(t *testing.T) {
+	r := newInstallRig()
+	r.svc.forget = true
+	_, err := Install(r.o)
+	if err == nil || !strings.Contains(err.Error(), "recovery") {
+		t.Fatalf("an agent that cannot restart itself must say so at install, not at the first crash: %v", err)
+	}
+	if r.svc.running[ServiceName] {
+		t.Fatal("the service was started without its recovery actions")
+	}
+}
+
+func TestUninstallRemovesTheFenceFirstSoANeverStartedStopCannotLeaveTheServerBlocked(t *testing.T) {
+	r := newInstallRig()
+	if _, err := Install(r.o); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Uninstall(r.o); err != nil {
+		t.Fatal(err)
+	}
+	if r.fence.offs != 1 {
+		t.Fatalf("the fence was removed %d times", r.fence.offs)
+	}
+}
+
+func TestUninstallRemovesTheFenceEvenWhenThereIsNoLedger(t *testing.T) {
+	r := newInstallRig()
+	if _, err := Uninstall(r.o); err != nil {
+		t.Fatal(err)
+	}
+	if r.fence.offs != 1 {
+		t.Fatalf("the fence was removed %d times", r.fence.offs)
+	}
+}
+
+func TestUninstallThatCannotRemoveTheFenceRemovesNothingElseAndSaysSo(t *testing.T) {
+	r := newInstallRig()
+	_, _ = Install(r.o)
+	before := r.everything()
+	r.fence.err = errors.New("a firewall rule of the fence could not be removed")
+	_, err := Uninstall(r.o)
+	if err == nil || !strings.Contains(err.Error(), "fence") {
+		t.Fatalf("%v", err)
+	}
+	if !slices.Equal(before, r.everything()) {
+		t.Fatalf("uninstall removed things while the fence was up: %v", r.everything())
+	}
+}
+
+func TestUninstallWithNoWayToRemoveTheFenceIsAnError(t *testing.T) {
+	r := newInstallRig()
+	_, _ = Install(r.o)
+	r.o.Fence = nil
+	if _, err := Uninstall(r.o); err == nil {
+		t.Fatal("want an error")
+	}
+}
+
+func TestClearFenceRemovesItAndReportsAFailureInTheLog(t *testing.T) {
+	f := &fakeFence{}
+	var lines []string
+	logf := func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }
+	ClearFence(f, logf)
+	if f.offs != 1 || len(lines) != 0 {
+		t.Fatalf("%d %v", f.offs, lines)
+	}
+	f.err = errors.New("a firewall rule of the fence could not be removed")
+	ClearFence(f, logf)
+	if len(lines) != 1 || !strings.Contains(lines[0], "fence") {
+		t.Fatalf("%v", lines)
+	}
+}
+
+// #867: a move whose worker was replaced has a new per-move file, and the agent that runs on the server must run with it.
+func TestInstallOverAnInstalledAgentReplacesTheRunningProgramAndStartsTheServiceAgain(t *testing.T) {
+	r := newInstallRig()
+	if _, err := Install(r.o); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(r.o.Dir, BinaryName)
+	r.fs.inUse[bin] = true // the service runs the program, so Windows will not replace it
+	r.svc.onStop = func() { delete(r.fs.inUse, bin) }
+	r.o.Binary = []byte("new per-move file")
+	l, err := Install(r.o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(r.fs.data[bin]) != "new per-move file" {
+		t.Fatalf("the program on the server is still %q", r.fs.data[bin])
+	}
+	if r.svc.stops != 1 || !r.svc.running[ServiceName] {
+		t.Fatalf("the service was stopped %d times and running is %v: it must be stopped, then started with the new file", r.svc.stops, r.svc.running[ServiceName])
+	}
+	if r.svc.creates != 1 {
+		t.Fatalf("the service was made %d times", r.svc.creates)
+	}
+	if len(l.Objects) != 4 {
+		t.Fatalf("ledger %v", l.Objects)
+	}
+}
+
+func TestFirstInstallDoesNotStopAnything(t *testing.T) {
+	r := newInstallRig()
+	if _, err := Install(r.o); err != nil {
+		t.Fatal(err)
+	}
+	if r.svc.stops != 0 {
+		t.Fatalf("stops %d", r.svc.stops)
 	}
 }

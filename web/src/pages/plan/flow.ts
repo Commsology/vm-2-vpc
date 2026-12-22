@@ -1,7 +1,7 @@
 // Copied from veeam-vpc-restore@14e0e58 web/src/pages/restore/flow.ts; changed: the steps and fields of the plan wizard (source, machine, network, plan, review, start), two sources, and the checks v2vd makes; the vCenter folder, an address the subnet chooses, the licence and duplicate charges before the plan exists, the worker's own security groups, and the SSH key sent with the request.
 import type { ClassicServer, HelpMessage, Plan, Settings } from '../../api';
 
-export type Source = 'vsphere' | 'veeam' | 'ova' | 'hyperv' | 'ocpv' | 'classic-vsi' | 'classic-bm';
+export type Source = 'vsphere' | 'veeam' | 'ova' | 'image' | 'libvirt' | 'proxmox' | 'virtualbox' | 'xen' | 'xenserver' | 'physical' | 'hyperv' | 'ocpv' | 'classic-vsi' | 'classic-bm';
 export type Firmware = '' | 'bios' | 'efi' | 'unknown';
 
 /** What v2vd said about the plan as it stands: the reasons it would refuse it, and what a person should know. */
@@ -34,6 +34,14 @@ export interface Flow {
   ovaUrl?: string;
   /** The OVA file's SHA-256 as typed; not a secret. */
   ovaSha256?: string;
+  /** A disk image's link and checksum are typed into ovaUrl and ovaSha256, with the same rules; these are the rest of what an image has no descriptor for. */
+  imageFormat?: string;
+  /** The IBM stock image that names the image's guest, and the profile of the new server. */
+  imageStock?: string;
+  imageProfile?: string;
+  /** A KVM or Proxmox guest: the host v2vd logs in to (user@host) and the text its commands print, either of which describes the guest; the guest's name is vm. */
+  kvmHost?: string;
+  kvmConfig?: string;
   /** Hyper-V: lets v2vd stop the VM if it is running, and turn it off if the guest does not shut down. */
   stopSource?: boolean;
   allowTurnOff?: boolean;
@@ -52,6 +60,8 @@ export interface Flow {
   /** False when the worker gets its own security groups, workerSecurityGroups, instead of the new server's. */
   workerSameGroups: boolean;
   workerSecurityGroups: string[];
+  /** The name or id of the subnet the worker goes in; empty uses the install's setting, then the new server's subnet. */
+  workerSubnet?: string;
   /** keep: the VM's own address; typed: the one typed; subnet: none, so the subnet chooses. */
   ipMode: 'keep' | 'typed' | 'subnet';
   typedIp: string;
@@ -134,6 +144,11 @@ export function newFlow(settings: Settings, source?: Source): Flow {
     restorePointStatus: undefined,
     ovaUrl: undefined,
     ovaSha256: undefined,
+    imageFormat: undefined,
+    imageStock: undefined,
+    imageProfile: undefined,
+    kvmHost: undefined,
+    kvmConfig: undefined,
     stopSource: undefined,
     allowTurnOff: undefined,
     namespace: undefined,
@@ -158,19 +173,29 @@ export function sourcesOf(s: Settings): Source[] {
   if (s.ocpv) out.push('ocpv');
   if (s.classic) out.push('classic-vsi', 'classic-bm');
   // an OVA file needs nothing set up: the worker fetches it from the link
-  out.push('ova');
+  out.push('ova', 'image', 'libvirt', 'proxmox', 'virtualbox', 'xen', 'xenserver', 'physical');
   return out;
 }
 
 /** The source's name as the page says it. */
-export const sourceName: Record<Source, string> = { vsphere: 'vSphere', veeam: 'Veeam', ova: 'OVA file', hyperv: 'Hyper-V VM', ocpv: 'OpenShift Virtualization VM', 'classic-vsi': 'Classic virtual server', 'classic-bm': 'Classic bare metal server' };
+export const sourceName: Record<Source, string> = { vsphere: 'vSphere', veeam: 'Veeam', ova: 'OVA file', image: 'Disk image', libvirt: 'KVM guest (libvirt)', proxmox: 'Proxmox guest', virtualbox: 'VirtualBox guest', xen: 'Xen guest', xenserver: 'XenServer guest', physical: 'Physical machine', hyperv: 'Hyper-V VM', ocpv: 'OpenShift Virtualization VM', 'classic-vsi': 'Classic virtual server', 'classic-bm': 'Classic bare metal server' };
 
 /** The source of a plan: a plan with no source is a vSphere plan. */
 export const sourceOfPlan = (plan: { source?: string }): Source =>
-  plan.source === 'veeam' || plan.source === 'ova' || plan.source === 'hyperv' || plan.source === 'ocpv' || plan.source === 'classic-vsi' || plan.source === 'classic-bm' ? plan.source : 'vsphere';
+  plan.source === 'veeam' || plan.source === 'ova' || plan.source === 'image' || plan.source === 'hyperv' || plan.source === 'ocpv' || plan.source === 'classic-vsi' || plan.source === 'classic-bm' ? plan.source : 'vsphere';
 
 /** The sources whose address is always typed: the page has no address to keep, and the subnet does not choose one. */
-export const typedAddressOnly = (s: Source) => s === 'ova' || s === 'hyperv' || s === 'ocpv';
+export const isKVM = (s: Source | undefined) => s === 'libvirt' || s === 'proxmox' || s === 'virtualbox' || s === 'xen' || s === 'xenserver' || s === 'physical';
+
+const guestPrompt = {
+  libvirt: 'Type the domain name of the guest to continue.',
+  proxmox: 'Type the numeric ID of the guest to continue.',
+  virtualbox: 'Type the name of the guest to continue.',
+  xen: 'Type the name of the guest to continue.',
+  xenserver: 'Type the UUID of the guest to continue.',
+};
+
+export const typedAddressOnly = (s: Source) => s === 'ova' || s === 'image' || isKVM(s) || s === 'hyperv' || s === 'ocpv';
 
 const sha256Pattern = /^[0-9a-fA-F]{64}$/;
 
@@ -235,10 +260,23 @@ export function whyBlocked(flow: Flow | null, step: number): string | null {
     }
     if (flow.source === 'hyperv') return flow.vm ? null : 'Choose a VM to continue.';
     if (flow.source === 'ocpv') return flow.vm ? null : flow.namespace ? 'Choose a VM to continue.' : 'Type a namespace, list its VMs and choose one to continue.';
-    if (flow.source === 'ova') {
+    if (flow.source === 'ova' || flow.source === 'image' || isKVM(flow.source)) {
+      const what = flow.source === 'ova' ? 'OVA' : 'disk image';
       const link = (flow.ovaUrl ?? '').trim();
-      if (!link) return 'Type the OVA link to continue.';
-      if (!/^https:\/\//i.test(link)) return 'The OVA link must start with https://.';
+      if (!link) return `Type the ${what} link to continue.`;
+      if (!/^https:\/\//i.test(link)) return `The ${what} link must start with https://.`;
+      if (flow.source === 'image') {
+        if (!(flow.imageStock ?? '').trim()) return 'Type the IBM stock image of the guest to continue: the image does not say which system it holds.';
+        if (!(flow.imageProfile ?? '').trim()) return 'Type the profile of the new server to continue: the image does not say how large a machine it had.';
+      }
+      if (isKVM(flow.source)) {
+        if (!(flow.imageStock ?? '').trim()) return 'Type the IBM stock image of the guest to continue: the host does not say which system it holds.';
+        const host = (flow.kvmHost ?? '').trim();
+        if (flow.source !== 'physical' && !host && !(flow.kvmConfig ?? '').trim()) return 'Type the host and the guest, or paste the description of the guest, to continue.';
+        if (flow.source === 'physical') {
+          if (!host && !(flow.kvmConfig ?? '').trim()) return 'Type the machine booted from the boot image, or paste the output of v2v-p2v describe, to continue.';
+        } else if (host && !(flow.vm ?? '').trim()) return guestPrompt[flow.source as keyof typeof guestPrompt];
+      }
       const sum = (flow.ovaSha256 ?? '').trim();
       if (sum && !sha256Pattern.test(sum)) return 'The SHA-256 is 64 hexadecimal characters. Correct it or leave it empty.';
       return null;

@@ -6,7 +6,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/engine"
+	"github.com/neil1taylor/vm-2-vpc/internal/engine"
 )
 
 // SignalContext is the context a command runs under. SIGINT (Ctrl-C, and what move cancel sends) cancels it: a move

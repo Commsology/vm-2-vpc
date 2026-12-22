@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/source"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/source"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // resumable are the steps a stopped move can continue from. The copy and the convert step run on the worker by
@@ -45,11 +45,11 @@ func (e *Engine) Resume(ctx context.Context, id string, opts Options) (store.Rec
 	if rec.Plan.IsAgent() {
 		return e.resumeAgent(ctx, rec, opts, cancel)
 	}
-	if rec.Plan.IsClassic() {
-		return e.resumeClassic(ctx, rec, opts, cancel)
-	}
 	if bareMetalMove(rec.Plan) && rec.Warm == nil {
 		return e.resumeBareMetal(ctx, rec, opts, cancel)
+	}
+	if rec.Plan.IsClassic() {
+		return e.resumeClassic(ctx, rec, opts, cancel)
 	}
 	if cancel && confirmPassed(rec) {
 		// a move whose new server passed its confirm step has a working server, so a cancel does not remove it (D50)
@@ -126,7 +126,7 @@ func (e *Engine) restore(ctx context.Context, rec store.Record, opts Options) *r
 	switch p.SourceKind() {
 	case plan.SourceVeeam:
 		r.sd = restoreSteps
-	case plan.SourceOVA:
+	case plan.SourceOVA, plan.SourceImage:
 		r.sd = ovaSteps
 	case plan.SourceHyperV:
 		r.sd = hypervSteps
@@ -138,8 +138,11 @@ func (e *Engine) restore(ctx context.Context, rec store.Record, opts Options) *r
 	}
 	if p.IsAgent() {
 		r.sd = agentSteps
+		if bareMetalMove(p) {
+			r.sd = agentBMSteps
+		}
 	}
-	if bareMetalMove(p) {
+	if bareMetalMove(p) && !p.IsAgent() {
 		r.sd = bmColdStepsOf(p)
 		if p.SourceKind() == plan.SourceOCPV {
 			r.ocpvExportLive = r.sd.index(rec.Step) >= r.sd.index(stepBMExport)

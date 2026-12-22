@@ -19,23 +19,23 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classic"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classicimage"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestnet"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestpush"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/hyperv"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/objectstore"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/ocpv"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/ova"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/reader"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/rescue"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/source"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vbr"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/classic"
+	"github.com/neil1taylor/vm-2-vpc/internal/classicimage"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestnet"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestpush"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/hyperv"
+	"github.com/neil1taylor/vm-2-vpc/internal/objectstore"
+	"github.com/neil1taylor/vm-2-vpc/internal/ocpv"
+	"github.com/neil1taylor/vm-2-vpc/internal/ova"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/reader"
+	"github.com/neil1taylor/vm-2-vpc/internal/rescue"
+	"github.com/neil1taylor/vm-2-vpc/internal/source"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vbr"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // Worker is what the engine needs from the worker session: the methods of worker.Session plus the SSH runner's
@@ -200,6 +200,11 @@ type ClassicWorker interface {
 	StartClassicFetch(ctx context.Context, f worker.ClassicFetch) error
 	ClassicStatus(ctx context.Context) (worker.ClassicStatus, error)
 	StopClassicFetch(ctx context.Context) error
+	// BootLayout reads the partition table of a device of the worker, here the boot volume the fetch wrote.
+	BootLayout(ctx context.Context, dev string) (string, error)
+	// EFIOnlyBoot says whether the boot volume is started by UEFI only, finding its EFI system partition from the guest's
+	// file system table, so a disk with swapped partition types is read right (#924).
+	EFIOnlyBoot(ctx context.Context, dev string) (bool, error)
 }
 
 // ClassicAPI is the Classic account of a Classic move: the server as it is now, its power, its rescue system and its root
@@ -331,6 +336,9 @@ type Timeouts struct {
 	// BareMetal is how long a bare metal server is given to run after its order or a reinitialize (19 and 17 minutes in
 	// finding S-354), and to stop.
 	BareMetal time.Duration
+	// PowerRetry is how long a Classic power or rescue command that Classic refuses with HTTP 500 because a remote
+	// management command was issued a moment ago is asked again, every Poll, before the move fails; zero means 20 minutes (#902).
+	PowerRetry time.Duration
 }
 
 // DefaultTimeouts are generous: a copy over NFC of a large disk takes hours.
@@ -368,6 +376,9 @@ type Deps struct {
 	// GuestLinux is the v2v-guest binary for Linux that an agent move puts on the source with the move's settings appended
 	// (warm-agent spec 8.2). Nil refuses an agent move at step 1.
 	GuestLinux []byte
+	// GuestWindows is the v2v-guest.exe that an agent move of a Windows server puts on the source, in the same way. Nil
+	// refuses an agent move of a Windows server at step 1.
+	GuestWindows []byte
 	// AgentFiles keeps each agent move's per-move file for the customer-run install while the move runs; nil keeps none.
 	AgentFiles AgentFileStore
 	// AgentCutover stops the source of an agent move after the final pass; nil refuses an agent move at step 1.
@@ -376,6 +387,13 @@ type Deps struct {
 	// guestpush.UninstallLinux.
 	PushAgent      func(ctx context.Context, cfg guestpush.SSHConfig, file []byte) (guestpush.Result, error)
 	UninstallAgent func(ctx context.Context, cfg guestpush.SSHConfig) (string, error)
+	// PushWindowsAgent and UninstallWindowsAgent do the same over WinRM HTTPS for a Windows server, with the certificate the
+	// customer gave in the plan pinned (D429, D457). Nil means guestpush.PushWindows and guestpush.UninstallWindows.
+	PushWindowsAgent      func(ctx context.Context, cfg guestpush.WinRMConfig, file []byte) (guestpush.Result, error)
+	UninstallWindowsAgent func(ctx context.Context, cfg guestpush.WinRMConfig) (string, error)
+	// WindowsLeftover looks, from the control process and before any resource is made, for the leftover of a removed agent on a
+	// Windows server: the agent's program file and no ledger. It logs in with the plan's certificate fingerprint pinned (D457). Nil means guestpush.WindowsLeftover (#917).
+	WindowsLeftover func(ctx context.Context, addr, cert string, password []byte) (bool, error)
 	// NewKey makes the SSH key of one move. NewRSAKey makes the key of one Windows move: VPC accepts only RSA
 	// keys on Windows images. When nil, an ed25519 key and an RSA key are made.
 	NewKey    func() (worker.KeyPair, error)
@@ -396,7 +414,10 @@ type Deps struct {
 	ConfirmNow func() time.Time
 	// After waits as time.After does; a warm move waits for its timer through it, so tests can drive the clock.
 	After func(time.Duration) <-chan time.Time
-	NewID func() string
+	// LossAfter is the wait between the looks at a bare metal server during its copy; nil is time.After. It is apart from
+	// After so that a test can drive these looks without moving a warm move's timer.
+	LossAfter func(time.Duration) <-chan time.Time
+	NewID     func() string
 	// Redact removes secret values from a log before it is kept; nil keeps the text as it is.
 	Redact func(string) string
 	// ReadKeys reads the disk keys a plan names, on the machine that runs the move, and gives the move's filter that hides
@@ -473,6 +494,15 @@ func New(d Deps) *Engine {
 	if d.UninstallAgent == nil {
 		d.UninstallAgent = guestpush.UninstallLinux
 	}
+	if d.PushWindowsAgent == nil {
+		d.PushWindowsAgent = guestpush.PushWindows
+	}
+	if d.UninstallWindowsAgent == nil {
+		d.UninstallWindowsAgent = guestpush.UninstallWindows
+	}
+	if d.WindowsLeftover == nil {
+		d.WindowsLeftover = guestpush.WindowsLeftover
+	}
 	if d.Now == nil {
 		d.Now = time.Now
 	}
@@ -481,6 +511,9 @@ func New(d Deps) *Engine {
 	}
 	if d.After == nil {
 		d.After = time.After
+	}
+	if d.LossAfter == nil {
+		d.LossAfter = time.After
 	}
 	if d.NewID == nil {
 		d.NewID = func() string { return randomHex(4) }
@@ -613,6 +646,10 @@ type run struct {
 	agentFileKept  bool
 	agentDialled   bool
 	agentSourceOff bool
+	// shutDownNoted is set once the move has said that a cancel found the source already shut down
+	shutDownNoted bool
+	// workerDeleted is set when step 9 has deleted the worker: nothing can be reached through it after that
+	workerDeleted bool
 	// the disks of an agent move whose tracker was found untrusted, so the warning is made once for each
 	agentUntrusted map[string]bool
 }
@@ -692,6 +729,8 @@ func (sd *stepSet) firstCopy() string {
 func stepSetOf(rec store.Record) *stepSet {
 	p := rec.Plan
 	switch {
+	case p.IsAgent() && bareMetalMove(p):
+		return agentBMSteps
 	case bareMetalMove(p) && rec.Warm != nil:
 		return bmWarmSteps
 	case bareMetalMove(p):
@@ -704,7 +743,7 @@ func stepSetOf(rec store.Record) *stepSet {
 	switch p.SourceKind() {
 	case plan.SourceVeeam:
 		return restoreSteps
-	case plan.SourceOVA:
+	case plan.SourceOVA, plan.SourceImage:
 		return ovaSteps
 	case plan.SourceHyperV:
 		return hypervSteps
@@ -777,8 +816,8 @@ var classicImageSteps = &stepSet{finish: stepFinish, confirm: stepConfirm, fallb
 // veeam is whether this run moves a restore point instead of a vSphere VM.
 func (r *run) veeam() bool { return r.kind == plan.SourceVeeam }
 
-// ova is whether this run moves an OVA file.
-func (r *run) ova() bool { return r.kind == plan.SourceOVA }
+// ova is whether this run moves a file the worker downloads: an OVA or a disk image.
+func (r *run) ova() bool { return r.kind == plan.SourceOVA || r.kind == plan.SourceImage }
 
 // hyperv is whether this run moves a Hyper-V VM.
 func (r *run) hyperv() bool { return r.kind == plan.SourceHyperV }
@@ -788,11 +827,16 @@ func (r *run) classic() bool {
 	return r.kind == plan.SourceClassicVSI || r.kind == plan.SourceClassicBM
 }
 
+// machine is whether this run moves a machine through the agent the customer installed: no Classic account, no login.
+func (r *run) machine() bool { return r.kind == plan.SourceMachine }
+
 // ocpv is whether this run moves an OpenShift Virtualization VM.
 func (r *run) ocpv() bool { return r.kind == plan.SourceOCPV }
 
 // noVCenter is whether this run has no vSphere source: it makes no call to one and uploads no reader.
-func (r *run) noVCenter() bool { return r.veeam() || r.ova() || r.hyperv() || r.ocpv() || r.classic() }
+func (r *run) noVCenter() bool {
+	return r.veeam() || r.ova() || r.hyperv() || r.ocpv() || r.classic() || r.machine()
+}
 
 // fallbackSteps are the steps whose failure keeps the target volumes (spec 5.2 step 10). Nothing on the source
 // has changed by then, because a cold move never powered it off.
@@ -1033,6 +1077,24 @@ func (r *run) checkBootMinimum(p plan.Plan) error {
 		if d.Role == plan.RoleBoot && d.CapacityGB < min {
 			return help.Errorf("plan-boot-below-image-minimum", d.Name, d.CapacityGB, p.Target.StockImage, min, min)
 		}
+	}
+	return nil
+}
+
+// checkVolumeProfiles refuses a plan with a volume the VPC would refuse: a boot or data disk above its profile's
+// maximum, or a profile the account cannot use. The limits come from the VPC API, so this fails in step 1 and not at
+// volume creation, after the worker was built (#823). A client that cannot list the profiles is not checked.
+func (r *run) checkVolumeProfiles(p plan.Plan) error {
+	lister, ok := r.e.d.VPC.(vpc.VolumeProfileLister)
+	if !ok || p.Target.IsBareMetal() {
+		return nil
+	}
+	limits, err := lister.VolumeProfiles(r.ctx)
+	if err != nil {
+		return help.Errorf("volume-profile-check-failed", err)
+	}
+	if errs := p.CheckVolumeProfiles(limits); len(errs) > 0 {
+		return help.Wrap(help.CodeOf(errs[0]), fmt.Errorf("the plan was refused: %w", errors.Join(errs...)))
 	}
 	return nil
 }
@@ -1545,6 +1607,7 @@ func (r *run) stepVSI(p plan.Plan) error {
 		return err
 	}
 	_ = r.led.Mark("instance", r.base+"-worker", store.EntryDeleted, "deleted")
+	r.workerDeleted = true
 	r.releaseWorkerIP(p)
 	r.ovaScratchLive = false // the worker's scratch volume went with it
 

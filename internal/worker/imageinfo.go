@@ -3,7 +3,7 @@ package worker
 import (
 	"encoding/json"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // CheckImageInfo reads the output of `qemu-img info --output=json -f vmdk <file>` and refuses an image that reaches

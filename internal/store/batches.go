@@ -12,7 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
 )
 
 // Entry states of a saved batch.

@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // Bool reads an on/off setting: true, false, t, f, 1 or 0 in any case, with spaces around it ignored. An empty value is

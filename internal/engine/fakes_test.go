@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 const gib = int64(1) << 30
@@ -23,7 +23,9 @@ type world struct {
 	calls []string
 	fail  map[string]error // call name -> error to return
 	block map[string]chan struct{}
-	st    *store.FileStore
+	// onHeld, when set, runs when a call reaches its block and waits there
+	onHeld func(call string)
+	st     *store.FileStore
 
 	vpc        *fakeVPC
 	source     *fakeSource
@@ -49,7 +51,11 @@ func (w *world) log(call string) error {
 	defer w.mu.Unlock()
 	w.calls = append(w.calls, call)
 	if ch := w.block[call]; ch != nil {
+		held := w.onHeld
 		w.mu.Unlock()
+		if held != nil {
+			held(call)
+		}
 		<-ch
 		w.mu.Lock()
 	}
@@ -115,6 +121,8 @@ type frip struct {
 type fakeVPC struct {
 	w  *world
 	mu sync.Mutex
+	// volumeProfiles replaces the volume profiles VolumeProfiles lists when set
+	volumeProfiles []vpc.VolumeLimits
 	// typed is what TypeAtVNC was asked to type, as "<server id>|<text>"; typeErrs are its answers
 	typed    []string
 	typeErrs []error
@@ -208,6 +216,21 @@ func (f *fakeVPC) ImageOS(ctx context.Context, image string) (string, error) {
 		return f.imageOS, nil
 	}
 	return "Windows Server windows-server-2022-amd64", nil
+}
+
+// VolumeProfiles lists the profiles of an account that can use sdp, unless a test sets its own list.
+func (f *fakeVPC) VolumeProfiles(ctx context.Context) ([]vpc.VolumeLimits, error) {
+	f.w.log("VolumeProfiles")
+	if f.volumeProfiles != nil {
+		return f.volumeProfiles, nil
+	}
+	return []vpc.VolumeLimits{
+		{Name: "general-purpose", BootMinGB: 10, BootMaxGB: 250, DataMinGB: 10, DataMaxGB: 16000},
+		{Name: "5iops-tier", BootMinGB: 10, BootMaxGB: 250, DataMinGB: 10, DataMaxGB: 9600},
+		{Name: "10iops-tier", BootMinGB: 10, BootMaxGB: 250, DataMinGB: 10, DataMaxGB: 4800},
+		{Name: "custom", BootMinGB: 10, BootMaxGB: 250, DataMinGB: 10, DataMaxGB: 16000},
+		{Name: "sdp", BootMinGB: 1, BootMaxGB: 32000, DataMinGB: 1, DataMaxGB: 32000},
+	}, nil
 }
 
 func (f *fakeVPC) ImageMinimumGB(ctx context.Context, image string) (int, error) {

@@ -13,15 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vsphere"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
+	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/engine"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/source"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/engine"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/source"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 const (
@@ -60,6 +60,8 @@ type fakeVPC struct {
 	minGB  map[string]int
 	// regionSubnets replaces the region's subnet list when set.
 	regionSubnets []vpc.Subnet
+	// volumeProfiles replaces the volume profiles VolumeProfiles lists when set; the default is an account with sdp.
+	volumeProfiles []vpc.VolumeLimits
 	// lookedUp is the id SubnetByID was last asked for.
 	lookedUp string
 	// addressesOf lists the subnets SubnetAddresses was asked about.
@@ -71,6 +73,16 @@ func (f *fakeVPC) ImageMinimumGB(_ context.Context, name string) (int, error) {
 		return n, nil
 	}
 	return 10, nil
+}
+func (f *fakeVPC) VolumeProfiles(context.Context) ([]vpc.VolumeLimits, error) {
+	if f.volumeProfiles != nil {
+		return f.volumeProfiles, nil
+	}
+	return []vpc.VolumeLimits{
+		{Name: "general-purpose", BootMinGB: 10, BootMaxGB: 250, DataMinGB: 10, DataMaxGB: 16000},
+		{Name: "5iops-tier", BootMinGB: 10, BootMaxGB: 250, DataMinGB: 10, DataMaxGB: 9600},
+		{Name: "sdp", BootMinGB: 1, BootMaxGB: 32000, DataMinGB: 1, DataMaxGB: 32000},
+	}, nil
 }
 func (f *fakeVPC) Profiles(context.Context) ([]vpc.Profile, error) {
 	return []vpc.Profile{{Name: "bx2-4x16", Family: "balanced"}, {Name: "bx3d-4x20", Family: "balanced"}, {Name: "bx3d-2x10", Family: "balanced"}}, nil
@@ -265,7 +277,7 @@ func TestProposeMatchesPlanCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(warnings) != 1 || warnings[0].Code != "plan-mac-changes" {
+	if len(warnings) != 2 || warnings[0].Code != "plan-mac-changes" || warnings[1].Code != "plan-confirm-reach" {
 		t.Fatalf("warnings %v", warnings)
 	}
 	if got.Mode != plan.ModeCold || got.VM.MoRef != "vm-9" || got.VM.Name != "App 01" || got.Guest.Firmware != "efi" || got.Guest.Family != "linux" {
@@ -303,6 +315,34 @@ func TestProposeRefusesAnAddressOutsideTheSubnet(t *testing.T) {
 	var r help.Refusals
 	if !errors.As(err, &r) || !strings.Contains(err.Error(), "192.168.9.9") {
 		t.Fatalf("want refusals naming the address: %v", err)
+	}
+}
+
+func TestCheckPlanRefusesADataDiskAboveTheProfileMaximum(t *testing.T) {
+	h := newHarness(t)
+	d := h.deps()
+	p, _, err := d.Propose(context.Background(), proposeRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Disks[1].CapacityGB = 20000
+	_, err = d.CheckPlan(context.Background(), p)
+	if err == nil || help.CodeOf(err) != "plan-data-over-profile-maximum" || !strings.Contains(err.Error(), "20000 GB") {
+		t.Fatalf("want the data disk refused at plan time: %v", err)
+	}
+}
+
+func TestCheckPlanSaysWhenTheAccountCannotUseSDP(t *testing.T) {
+	h := newHarness(t)
+	h.vpc.volumeProfiles = []vpc.VolumeLimits{{Name: "general-purpose", BootMinGB: 10, BootMaxGB: 250, DataMinGB: 10, DataMaxGB: 16000}}
+	d := h.deps()
+	p, _, err := d.Propose(context.Background(), proposeRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = d.CheckPlan(context.Background(), p)
+	if err == nil || !strings.Contains(err.Error(), "cannot use sdp") {
+		t.Fatalf("a 300 GB boot disk on sdp must be refused for an account without sdp: %v", err)
 	}
 }
 

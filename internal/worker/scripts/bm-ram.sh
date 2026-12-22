@@ -6,7 +6,7 @@ set -euo pipefail
 #                 inside the OS because the API names no boot drive (S-354).
 #   MODE=release  from a new session, frees the old root (every mount namespace that holds it, every process
 #                 that holds it, every mount from the boot drive) and rereads the drive's partition table.
-#                 Exit 3 and "still held" if the reread fails, so the engine can retry once and record it.
+#                 Exit 3 and "still held", with what holds it, if the reread still fails after REREAD_TRIES tries, so the engine can retry once and record it.
 #   MODE=kexec    for an image whose kernel keeps the drive held after the pivot (RHEL, S-354; D141 to D146): copies
 #                 the root into a RAM disk as start does, makes the copy the tool's environment (root logs in with
 #                 the login user's key, cloud-init off, the boot drive's serial number kept), packs it into an
@@ -218,6 +218,32 @@ KEXEC
 	echo "bm-ram: kexec started"
 }
 
+# holders prints what holds drive open, so a drive that stays held can be explained from the log: processes with it or
+# one of its partitions open, mounts from it, and the kernel's own holders (device mapper, md) of it and its partitions.
+holders() {
+	local d=${1#/dev/} p fd l any=""
+	for p in "$procdir"/[0-9]*; do
+		for fd in "$p"/fd/*; do
+			l=$(readlink "$fd" 2>/dev/null || true)
+			case $l in
+			"/dev/$d" | "/dev/$d"p[0-9]* | "/dev/$d"[0-9]*)
+				echo "bm-ram: held by: pid ${p##*/} ($(cat "$p/comm" 2>/dev/null || echo '?')) has $l open"
+				any=1
+				;;
+			esac
+		done
+	done
+	for l in /sys/block/"$d"/holders/* /sys/block/"$d"/"$d"*/holders/*; do
+		[ -e "$l" ] || continue
+		echo "bm-ram: held by: kernel holder ${l##*/} of $(basename "$(dirname "$(dirname "$l")")")"
+		any=1
+	done
+	findmnt -rn -o TARGET,SOURCE 2>/dev/null | while read -r t s; do
+		case $s in "/dev/$d"*) echo "bm-ram: held by: $s is still mounted at $t" ;; esac
+	done
+	[ -n "$any" ] || echo "bm-ram: held by: nothing found among open files and kernel holders"
+}
+
 release() {
 	if [ ! -s "$state" ] && [ -s "$envdir/boot-serial" ]; then in_env; fi
 	if [ "$(cat "$state" 2>/dev/null)" != ok ]; then
@@ -259,10 +285,19 @@ release() {
 	for ((i = ${#targets[@]} - 1; i >= 0; i--)); do
 		umount "${targets[i]}" || true
 	done
-	if ! blockdev --rereadpt "$drive"; then
-		echo "bm-ram: the boot drive $drive is still held; its partition table could not be reread" >&2
-		exit 3
-	fi
+	# udev can hold the drive open for a moment while it probes it after the unmounts: let it finish, and try the reread
+	# again a few times before giving up (#756).
+	command -v udevadm >/dev/null 2>&1 && udevadm settle --timeout=30 || true
+	local try=0
+	until blockdev --rereadpt "$drive"; do
+		try=$((try + 1))
+		if [ "$try" -ge "${REREAD_TRIES:-10}" ]; then
+			echo "bm-ram: the boot drive $drive is still held; its partition table could not be reread" >&2
+			holders "$drive" >&2
+			exit 3
+		fi
+		sleep "${REREAD_SECONDS:-3}"
+	done
 	echo "bm-ram: ready"
 }
 

@@ -25,7 +25,7 @@ func TestServeServesTheWebPage(t *testing.T) {
 		}
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "<title>vSphere to VPC</title>") {
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "<title>VM to VPC</title>") {
 			t.Fatalf("%s: %d %s", path, resp.StatusCode, body)
 		}
 	}

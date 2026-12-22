@@ -13,7 +13,7 @@ Key to the diagram:
 3. Windows moves export an image to Object Storage
 4. Members of the access group sign in to v2vd with an API key
 
-Time: 1 hour, most of it the Terraform apply.
+Time: about 40 minutes, 15 of them the Terraform apply (a run of this page on 21 December 2026 took 31 minutes before the Classic checks).
 
 By the end you have a control server in a VPC that runs `v2vd` with a Classic source, a way to sign in to it, a route from it to your Classic servers, and the Object Storage settings that a Windows Classic move needs. The two tutorials, [Move a Classic virtual server to IBM Cloud VPC with v2v](tutorial-classic-vsi.md) and [Move a Windows Classic server to IBM Cloud VPC with v2v](tutorial-classic-windows-vsi.md), start from this state.
 
@@ -34,7 +34,7 @@ By the end you have a control server in a VPC that runs `v2vd` with a Classic so
 
 ## Before you begin
 
-- A computer with Linux or macOS, with `git`, Go, `make`, `ssh`, `ssh-keygen`, Terraform 1.7 or later, and the IBM Cloud CLI. Clone the repository once: `git clone https://github.com/commsology/vsphere-2-vpc` and run the `make` and `terraform` commands in this page from its folder.
+- A computer with Linux or macOS, with `git`, Go, `make`, `ssh`, `ssh-keygen`, Terraform 1.7 or later, and the IBM Cloud CLI. Clone the repository once: `git clone https://github.com/commsology/vm-2-vpc` and run the `make` and `terraform` commands in this page from its folder (`<checkout>` below means its absolute path). Use the `main` branch.
 - The IBM Cloud CLI plug-ins `vpc-infrastructure`, `tg` (Transit Gateway), `sl` (Classic infrastructure) and `cloud-object-storage`. Install each one with `ibmcloud plugin install`, for example `ibmcloud plugin install vpc-infrastructure`.
 - An existing resource group for everything in this page. This page uses `vsphere-2-vpc-rg`, the region `eu-de` and the zone `eu-de-3`.
 - A Transit Gateway in the region that already has a Classic connection. This page uses `tgw-de`. List the gateways and their ids with `ibmcloud tg gateways`; the `GatewayID` field is the `<gateway id>` that Step 2 uses.
@@ -44,7 +44,7 @@ By the end you have a control server in a VPC that runs `v2vd` with a Classic so
 ibmcloud login --apikey @<API key file> -r eu-de -g vsphere-2-vpc-rg
 ```
 
-`<API key file>` is a file that holds the key, or the JSON file that `ibmcloud iam api-key-create` writes. The same login serves the `sl` commands:
+`<API key file>` is a file that holds only the key. To keep the login away from the shared CLI target of your computer, set `export IBMCLOUD_HOME=<an empty folder>` first. The same login serves the `sl` commands:
 
 ```sh
 ibmcloud target
@@ -103,10 +103,10 @@ Create the security group that a plan gives to the workers and to the new server
 ibmcloud is security-group-create v2v-lab-sg v2v-lab-vpc --resource-group-name $RG
 ibmcloud is security-group-rule-add v2v-lab-sg inbound tcp --remote 10.0.0.0/8 --port-min 22 --port-max 22
 ibmcloud is security-group-rule-add v2v-lab-sg inbound icmp --remote 10.0.0.0/8 --icmp-type 8
-ibmcloud is security-group-rule-add v2v-lab-sg outbound all --remote 0.0.0.0/0
+ibmcloud is security-group-rule-add v2v-lab-sg outbound icmp_tcp_udp --remote 0.0.0.0/0
 ```
 
-Each rule command prints the rule, with its direction, protocol, `Local` and `Remote` values.
+Each rule command prints the rule, with its direction, protocol, `Local` and `Remote` values. The protocol `all` still works but the CLI prints `Deprecated: 'all' option is deprecated, use 'icmp_tcp_udp' option instead`.
 
 Tag what takes a tag, so that the resources are easy to find and to delete. The command prints `The tag was attached` for each resource:
 
@@ -114,7 +114,16 @@ Tag what takes a tag, so that the resources are easy to find and to delete. The 
 ibmcloud resource tag-attach --tag-names $TAG --resource-name v2v-lab-vpc
 ```
 
-Run the same command with `--resource-name` set to `v2v-lab-pgw`, `v2v-lab-subnet`, `v2v-lab-build`, `v2v-lab-workers`, `v2v-lab-key` and `v2v-lab-sg`. A prefix and the rules of a security group cannot carry a tag.
+Run the same command with `--resource-name` set to `v2v-lab-subnet`, `v2v-lab-build`, `v2v-lab-workers`, `v2v-lab-key` and `v2v-lab-sg`. A prefix and the rules of a security group cannot carry a tag.
+
+The public gateway needs another form. The gateway makes a floating IP with the same name, so `--resource-name v2v-lab-pgw` stops with `There are more than one resource with the same name`. Give the gateway's CRN instead. Read it from the gateway, then attach the tag:
+
+```sh
+ibmcloud is public-gateway v2v-lab-pgw --output json
+ibmcloud resource tag-attach --tag-names $TAG --resource-id <gateway CRN>
+```
+
+The gateway's floating IP takes no tag of its own and goes when the gateway goes.
 
 ## Step 2: Connect the VPC to Classic through the Transit Gateway
 
@@ -126,7 +135,7 @@ ibmcloud tg gateways
 ibmcloud tg connection-create <gateway id> --name v2v-lab-vpc --network-id <VPC CRN> --network-type vpc --output json
 ```
 
-The connection starts as `pending`:
+The connection starts as `pending`; it becomes `attached` in a few minutes (check with `ibmcloud tg connections <gateway id>`). The VPC's CRN is the `crn` field of the first command's output:
 
 ```json
 {
@@ -144,7 +153,16 @@ The connection starts as `pending`:
 
 The gateway advertises the VPC's address prefix to the Classic connection when the connection is attached. Step 7 checks the route from the control server.
 
-The Terraform module in Step 4 can make this connection itself: set `transit_gateway_name` to the gateway's name, and skip the `connection-create` command.
+A Transit Gateway holds at most 10 VPC connections. When it is full, `connection-create` stops with:
+
+```
+Error code: precondition_failed
+Error message: cannot add more than 10 VPC connections to the selected Gateway
+```
+
+In that case use a VPC that the gateway already connects: run Step 1 in that VPC (and set `vpc_name` in Step 4 to its name) and skip the VPC, the public gateway and the connection (create only a new address prefix, three subnets that use the VPC's public gateway, and the security group). The gateway advertises every prefix of a connected VPC, so the new prefix reaches Classic without a new connection. The run on 21 December 2026 did this because `tgw-de` was full.
+
+The Terraform module in Step 4 can make this connection itself: add `transit_gateway_name` to the tfvars file and skip the `connection-create` command. Do not do both: the second would fail.
 
 ## Step 3: Create the access group and a service ID
 
@@ -157,13 +175,13 @@ ibmcloud iam access-group-user-add v2v-lab-users --iam-ids iam-ServiceId-<servic
 ibmcloud iam service-api-key-create v2v-lab-cli-key v2v-lab-cli --file v2v-lab-cli-key.json
 ```
 
-The group command prints its id in the `id` field, which starts `AccessGroupId-`; Step 4 needs it. The service ID command prints its `iam_id`, which starts `iam-ServiceId-`; the add command takes it. The key file holds the key in its `apikey` field. The add command ends with:
+The group command prints its id in the `id` field, which starts `AccessGroupId-`; Step 4 needs it. The service ID command prints its `ID`, which starts `ServiceId-`; the add command takes that value with `iam-` in front, so `iam-ServiceId-<service ID id>`. The key file holds the key in its `apikey` field; read it with `python3 -c 'import json;print(json.load(open("v2v-lab-cli-key.json"))["apikey"])'`. The add command ends with:
 
 ```
 iam-ServiceId-<service ID id> added successfully
 ```
 
-A service ID works: in the lab the key of a service ID that was a member of the group signed in to the web interface and ran every `v2v` command. A user's own key works the same way when that user is a member of the group. The group needs no IAM policy for sign-in; membership is the whole check. `v2vd` exchanges the key with IBM Cloud IAM at each sign-in and keeps neither the key nor the token.
+A service ID works: in the lab the key of a service ID that was a member of the group signed in to the web interface and ran every `v2v` command, and on 21 December 2026 it ran `v2v sources list` (Step 6). A user's own key works the same way when that user is a member of the group; a user who is not a member is refused with `you are not in the IBM Cloud access group <group id>, which is the only group allowed to use v2vd` (tested). The group needs no IAM policy for sign-in; membership is the whole check. `v2vd` exchanges the key with IBM Cloud IAM at each sign-in and keeps neither the key nor the token.
 
 ## Step 4: Build v2vd and create the control server with Terraform
 
@@ -179,23 +197,25 @@ make build
 The Terraform module needs an Object Storage instance for its install bucket. This page creates one here and uses it again in Step 8. The command asks which deployment to use when the account lists more than one:
 
 ```sh
-ibmcloud resource service-instance-create v2v-lab-cos cloud-object-storage standard global -g $RG
+ibmcloud resource service-instance-create v2v-lab-cos cloud-object-storage standard global -g $RG --deployment premium-global-deployment
 ```
 
-The command ends with the instance's state. The `GUID` of the instance is the `<instance GUID>` that Step 8 needs; read it again with `ibmcloud resource service-instance v2v-lab-cos`:
+The command ends with the instance's details. The `GUID` line is the `<instance GUID>` that Step 8 needs (read it again with `ibmcloud resource service-instance v2v-lab-cos`):
 
 ```
 Service instance v2v-lab-cos was created.
 
 Name:                   v2v-lab-cos
+ID:                     crn:v1:bluemix:public:cloud-object-storage:global:a/<account id>:<instance GUID>::
+GUID:                   <instance GUID>
 Location:               global
 State:                  active
 Type:                   service_instance
 ```
 
-The command prompts for a deployment when the account lists two; the lab's choice was not recorded, so pick the one the prompt marks for IAM.
+Without `--deployment` the command asks which deployment to use, because this account lists two, `premium-global-deployment` and `premium-global-deployment-iam`, and without a terminal it stops with `Could not read from input: EOF`. The first name worked on 11 and 21 December 2026; the second was not tried. Tag the instance afterwards with `ibmcloud resource tag-attach --tag-names $TAG --resource-name v2v-lab-cos`.
 
-Copy `deploy/terraform/terraform.tfvars.example` to `deploy/terraform/terraform.tfvars` (git ignores it) and set the values. Replace `<workstation address>` with the public address that you sign in from; the control server's security group admits SSH and port 8443 only from the addresses in `allowed_cidrs`. Add `vcenter_url` and `vcenter_thumbprint` only when this `v2vd` also moves vSphere VMs:
+Copy `deploy/terraform/terraform.tfvars.example` to `deploy/terraform/terraform.tfvars` (git ignores it) and set the values. Make the file hold only these lines: the example file also has `vcenter_url` and `vcenter_thumbprint` lines, which you remove. Replace `<workstation address>` with the public address that you sign in from (the address that a site such as `https://api.ipify.org` shows for your computer); the control server's security group admits SSH and port 8443 only from the addresses in `allowed_cidrs`. Add `vcenter_url` and `vcenter_thumbprint` only when this `v2vd` also moves vSphere VMs:
 
 ```terraform
 region              = "eu-de"
@@ -208,14 +228,14 @@ build_subnet_name   = "v2v-lab-build"
 worker_subnet_name  = "v2v-lab-workers"
 ssh_key_name        = "v2v-lab-key"
 allowed_cidrs       = ["<workstation address>/32", "10.250.110.0/24"]
-access_group_id     = "AccessGroupId-<id from Step 3>"
+access_group_id     = "<access group id from Step 3, the whole value>"
 cos_instance_name   = "v2v-lab-cos"
 v2vd_binary_path    = "<checkout>/bin/v2vd-linux-amd64"
 v2v_binary_path     = "<checkout>/bin/v2v-linux-amd64"
 classic_source      = true
 ```
 
-`classic_source = true` makes the control server a Classic source. `v2vd` does not start until the Classic key is set in Step 6. Initialise, check and apply the module. Export the API key for Terraform first, with `export IC_API_KEY=<API key>`:
+`classic_source = true` makes the control server a Classic source. `v2vd` does not start until the Classic key is set in Step 6. Initialise, check and apply the module. Export the API key for Terraform first, with `export IC_API_KEY=<API key>`; it is the key of the login at the top of this page, so its user needs the roles to create VPC, Object Storage and IAM trusted profile resources:
 
 ```sh
 cd deploy/terraform
@@ -224,7 +244,7 @@ terraform plan
 terraform apply
 ```
 
-The plan ends with the count of resources, and the apply ends with the same count:
+The apply asks you to type `yes`. The plan ends with the count of resources, and the apply ends with the same count (the apply took 15 minutes in the run of 21 December 2026):
 
 ```
 Plan: 22 to add, 0 to change, 0 to destroy.
@@ -237,7 +257,7 @@ The apply uploads the programs, creates the control server and builds the worker
 terraform output
 ```
 
-The outputs include the control server's private address, the `v2v_url`, the worker image name and the name of the control security group:
+The outputs include the control server's private address, the `v2v_url`, the worker image name and the name of the control security group, and a `next_steps` text with the commands of Step 6:
 
 ```
 control_vsi_ip = "10.250.110.4"
@@ -250,45 +270,57 @@ The `untagged_resources` output lists what cannot carry a tag: the reserved addr
 
 ## Step 5: Reach the control server from your computer
 
-The control server has a private address only; the commands from Step 6 on use a floating IP, because your computer is outside the VPC. To sign in from your computer, reserve a floating IP on its network interface. List the interface first:
+The control server has a private address only; the commands from Step 6 on use a floating IP, because your computer is outside the VPC. To sign in from your computer, reserve a floating IP on its network interface. List the interface first. The control server's name is the `name_prefix` and `-ctl`; the `<network interface id>` is the ID in the `Network Interfaces` row of the output:
 
 ```sh
 ibmcloud is instance v2v-lab-ctl
 ibmcloud is floating-ip-reserve v2v-lab-fip --nic <network interface id> --in v2v-lab-ctl
 ```
 
+This form works for a server that has a network interface, as the control server that Terraform makes has (tested on 21 December 2026 on a control server that Terraform made: the command printed the floating IP with the target type `network_interface`). Tag the floating IP with `ibmcloud resource tag-attach --tag-names $TAG --resource-name v2v-lab-fip`. A server made with network attachments, which is what `ibmcloud is instance-create` makes unless you ask for a plain interface, refuses it with `The specified target is a network attachment which can not be attached to a floating ip directly` (tested on 11 December 2026 on a throwaway server). For such a server, reserve the address on the attachment's virtual network interface, whose name `ibmcloud is instance <name>` shows:
+
+```sh
+ibmcloud is floating-ip-reserve v2v-lab-fip --vni <virtual network interface name>
+```
+
+The second form printed the floating IP with its target of type `virtual_network_interface` (tested). To remove it, run `ibmcloud is floating-ip-release v2v-lab-fip`.
+
 The control security group admits SSH and port 8443 from `allowed_cidrs`. If your address changes, edit the inbound rules of `v2v-lab-ctl-sg`, or change `allowed_cidrs` and apply again. A replacement of the control server drops the floating IP; attach it again with `ibmcloud is instance-network-interface-floating-ip-add`.
 
 ## Step 6: Give v2vd its keys and sign in
 
-`v2vd` uses `IC_API_KEY` to create and delete the servers, workers and volumes of a move, and `CLASSIC_API_KEY` to read the Classic API. Terraform takes neither, because a variable reaches the state file. `v2v-set-credentials` on the control server reads each value from standard input, writes it to the data volume with mode 0600 and never prints it. The lab used one IBM Cloud API key for both. Run the commands from your computer, with the floating IP of Step 5 as `<control server address>` and the private key of Step 1 for `ssh`. `IC_API_KEY` is the key you exported for Terraform:
+`v2vd` uses `IC_API_KEY` to create and delete the servers, workers and volumes of a move, and `CLASSIC_API_KEY` to read the Classic API. Terraform takes neither, because a variable reaches the state file. `v2v-set-credentials` on the control server reads each value from standard input, writes it to the data volume with mode 0600 and never prints it. The lab used one IBM Cloud API key for both. Run the commands from your computer, with the floating IP of Step 5 (the `Address` line of the `floating-ip-reserve` output) as `<control server address>`, also written `<floating IP>` below and the private key of Step 1 for `ssh`. `IC_API_KEY` is the key you exported for Terraform. The first `ssh` to the new address asks you to trust its host key; answer `yes`, or add `-o StrictHostKeyChecking=accept-new` to each `ssh` command:
 
 ```sh
 printf '%s\n' "$IC_API_KEY" | ssh -i v2v-lab-key ubuntu@<control server address> sudo v2v-set-credentials ibm
 printf '%s\n' "$IC_API_KEY" | ssh -i v2v-lab-key ubuntu@<control server address> sudo v2v-set-credentials classic
 ```
 
-The second command ends with a reload of `v2vd`, which does not stop moves that are running:
+The first command prints that `v2vd` is not ready until the Classic key is set. The second command waits for the server's first start to finish and starts `v2vd`. When `v2vd` already runs, the second command reloads it instead, which does not stop moves that are running:
 
 ```
+saved. v2vd is not ready; still to set: CLASSIC_API_KEY
+v2vd.service is running.
 v2vd.service reloaded; running moves go on
 ```
 
+The first line is the output of the first command, the second line is the output of the second command on a new control server and the third line is the output of the second command on one that already runs.
+
 The key for `ibm` needs the IAM roles that create VPC resources in the resource group; [Give the IBM Cloud API key its roles](bare-metal.md#give-the-ibm-cloud-api-key-its-roles) lists them for a move to bare metal.
 
-`v2vd` prints the fingerprint of its certificate at each start. Read it from the journal on the control server:
+`v2vd` prints the fingerprint of its certificate at each start, as upper-case hex pairs separated by colons; use it exactly as printed. Read it from the journal on the control server:
 
 ```sh
 ssh -i v2v-lab-key ubuntu@<floating IP> sudo journalctl -u v2vd | grep -i fingerprint
 ```
 
-The line names the fingerprint:
+The journal line starts with the date and the process; the part that matters names the fingerprint:
 
 ```
 v2vd dev serving https on [::]:8443; certificate SHA-256 fingerprint: <certificate fingerprint>
 ```
 
-`v2vd` keeps its certificate on the data volume, so the fingerprint does not change when Terraform replaces the control server. Open a new shell, so that the Terraform key is gone, and set the address, the fingerprint and the service ID's key for the `v2v` command, then list the sources. Run `v2v` from `bin/v2v` of the checkout:
+`v2vd` keeps its certificate on the data volume, so the fingerprint does not change when Terraform replaces the control server. Open a new shell, so that the Terraform key is gone, and set the address, the fingerprint and the service ID's key for the `v2v` command, then list the sources. Run `v2v` as `<checkout>/bin/v2v`, or put that folder on your `PATH`:
 
 ```sh
 export V2V_URL=https://<floating IP>:8443
@@ -300,12 +332,11 @@ v2v sources list
 The output lists a source of kind `classic` that answered the last reachability check:
 
 ```
-NAME     KIND     ADDRESS                                   CERTIFICATE  DEFAULT  STATE   REACHABLE
-vcenter  vcenter  https://vcenter.example.com               pinned       yes      active  yes
-classic  classic  https://api.softlayer.com                 ca           yes      active  yes
+NAME     KIND     ADDRESS                    CERTIFICATE  DEFAULT  STATE   REACHABLE  ACCOUNT
+classic  classic  https://api.softlayer.com  ca           yes      active  yes        <Classic account number and name>
 ```
 
-The `CERTIFICATE` column says how `v2vd` trusts the source: `pinned` for a fingerprint, `ca` for a public authority. The `vcenter` row is the lab's vSphere source; a `v2vd` without `vcenter_url` lists only `classic`.
+The `CERTIFICATE` column says how `v2vd` trusts the source: `pinned` for a fingerprint, `ca` for a public authority. The `ACCOUNT` column names the Classic account that the key belongs to; check that it is the account of the servers you move. A `v2vd` with `vcenter_url` also lists a `vcenter` row.
 
 ## Step 7: Check the route to the Classic servers and their recorded password
 
@@ -331,7 +362,7 @@ nc -zv -w 3 <Classic private address> 22
 nc -zv -w 3 <Classic private address> 3389
 ```
 
-The ping gets replies, 1 to 2 milliseconds in the lab, and `nc` reports that the port succeeded. If the ping gets none, the Transit Gateway has not advertised the VPC's prefix to Classic: list the connection's status with `ibmcloud tg connections <gateway id>`.
+The ping gets replies, 1 to 2 milliseconds in the lab, and `nc` reports that the port succeeded. A Classic server that is stopped answers neither (a stopped Linux server gave 100 percent loss and two `timed out` lines on 21 December 2026, and the Windows server that was running answered); check its power state with `ibmcloud sl vs detail <Classic id>` before you blame the route. If the ping of a running server gets none, the Transit Gateway has not advertised the VPC's prefix to Classic: list the connection's status with `ibmcloud tg connections <gateway id>`.
 
 The rule is that Classic must record a root (Linux) or Administrator (Windows) password for the server, and the key's user must be allowed to see that it does. A plan reads which users have a password recorded, never the password itself. A Classic server whose password is not recorded, or that the key's user may not see, is refused with `classic-no-recorded-password`. List the recorded credentials:
 
@@ -339,7 +370,12 @@ The rule is that Classic must record a root (Linux) or Administrator (Windows) p
 ibmcloud sl vs credentials <Classic id>
 ```
 
-The list names a `root` user for a Linux server, or `Administrator` for a Windows server.
+The list names a `root` user for a Linux server, or `Administrator` for a Windows server. The output has two columns that matter, `Username` and `Password`. The `Password` column holds the password itself, so do not paste the output into a ticket or a page. The output for the Windows server of this page, with the password replaced:
+
+```
+Username        Password       Software          Version
+Administrator   <password>     WIN_2022-STD_64   2022 FULL STD x64
+```
 
 ## Step 8: Set Object Storage for a Windows Classic move
 
@@ -351,7 +387,7 @@ ibmcloud iam service-policy-create v2v-lab-classic-cos-id --roles Writer --servi
 ibmcloud iam service-api-key-create v2v-lab-classic-cos-key v2v-lab-classic-cos-id --file classic-cos-key.json
 ```
 
-The policy command ends with the policy:
+The policy command ends with the policy, after a `Policy ID`, a `Version` and the `Subject` (the service ID):
 
 ```
 Service policy is successfully created
@@ -365,17 +401,17 @@ Resources:
 `v2v-set-credentials` has no case for these two settings, so write them to the env file on the control server with `v2v-safe-write`, which keeps every other line and refuses a link. Run the command once for each name, with the value on standard input:
 
 ```sh
-printf '%s\n' "<instance GUID>" | ssh ubuntu@<control server address> 'read -r K; E=$(readlink /etc/v2vd.env); sudo env V2V_VALUE="$K" python3 /usr/local/sbin/v2v-safe-write set "$E" v2vd CLASSIC_COS_INSTANCE && echo set-ok'
-printf '%s\n' "<Writer key>" | ssh ubuntu@<control server address> 'read -r K; E=$(readlink /etc/v2vd.env); sudo env V2V_VALUE="$K" python3 /usr/local/sbin/v2v-safe-write set "$E" v2vd CLASSIC_COS_API_KEY && echo set-ok'
+printf '%s\n' "<instance GUID>" | ssh -i v2v-lab-key ubuntu@<control server address> 'read -r K; E=$(readlink /etc/v2vd.env); sudo env V2V_VALUE="$K" python3 /usr/local/sbin/v2v-safe-write set "$E" v2vd CLASSIC_COS_INSTANCE && echo set-ok'
+printf '%s\n' "<Writer key>" | ssh -i v2v-lab-key ubuntu@<control server address> 'read -r K; E=$(readlink /etc/v2vd.env); sudo env V2V_VALUE="$K" python3 /usr/local/sbin/v2v-safe-write set "$E" v2vd CLASSIC_COS_API_KEY && echo set-ok'
 ```
 
 Each command prints `set-ok`. A reload of `v2vd` re-reads only the source settings, so these two settings need a restart. A restart cancels cold moves that are running, so run `v2v move list` first and restart only when none is running:
 
 ```sh
-ssh ubuntu@<control server address> 'sudo systemctl restart v2vd; sleep 6; systemctl is-active v2vd'
+ssh -i v2v-lab-key ubuntu@<control server address> 'sudo systemctl restart v2vd; sleep 6; systemctl is-active v2vd'
 ```
 
-The command prints `active`.
+The command prints `active`. To check, run `v2v plan --source classic-vsi --vm <Windows Classic id>` as in the tutorial: it writes the plan and warns that the move makes an image template in Classic and a bucket in the Object Storage instance.
 
 ## Step 9: Allow the control server to reach the new Windows server
 
@@ -401,13 +437,13 @@ A Linux move needs only the SSH rule from Step 1. The workers belong in `v2v-lab
 
 ## Next steps
 
-Remove what you made when you no longer move servers. Release the floating IP first, because it is attached to a Terraform resource (`ibmcloud is floating-ip-release v2v-lab-fip`). Then remove the Terraform resources, from `deploy/terraform` ([Remove v2vd with Terraform](remove-with-terraform.md)):
+Remove what you made when you no longer move servers. Release the floating IP first, because it is attached to a Terraform resource (`ibmcloud is floating-ip-release v2v-lab-fip`). Then remove the Terraform resources, from `deploy/terraform` ([Remove v2vd with Terraform](remove-with-terraform.md); it took about 80 seconds and ended `Destroy complete! Resources: 22 destroyed.`):
 
 ```sh
 terraform destroy
 ```
 
-Then delete what the commands in this page made, in this order, because each resource blocks the removal of the ones it holds: the Transit Gateway connection (`ibmcloud tg connection-delete <gateway id> <connection id>`; skip it if Terraform made it), the security group, the three subnets, the public gateway, the SSH key and the VPC (`ibmcloud is security-group-delete`, `subnet-delete`, `public-gateway-delete`, `key-delete` and `vpc-delete`), the two service IDs and their keys (`ibmcloud iam service-id-delete`), the access group (`ibmcloud iam access-group-delete`) and the Object Storage instance (`ibmcloud resource service-instance-delete v2v-lab-cos`). Delete the local files `v2v-lab-key`, `v2v-lab-key.pub`, `v2v-lab-cli-key.json` and `classic-cos-key.json`. The Object Storage instance can only be deleted when its buckets are gone, and Terraform's destroy removes the install bucket. List with `ibmcloud resource search 'tags:"project:vsphere-2-vpc"'` to check that nothing remains. Classic servers are not touched.
+Then delete what the commands in this page made, in this order, because each resource blocks the removal of the ones it holds: the Transit Gateway connection (`ibmcloud tg connection-delete <gateway id> <connection id>`; skip it if Terraform made it), the security group, the three subnets, the public gateway, the SSH key, the address prefix and the VPC (`ibmcloud is security-group-delete`, `subnet-delete`, `public-gateway-delete`, `key-delete`, `vpc-address-prefix-delete <VPC> <prefix>` and `vpc-delete`; a run on 11 December 2026 deleted a throwaway set in this order), the two service IDs and their keys (`ibmcloud iam service-id-delete`), the access group (`ibmcloud iam access-group-delete`) and the Object Storage instance (`ibmcloud resource service-instance-delete v2v-lab-cos`). IBM Cloud keeps a deleted instance for 7 days; `ibmcloud resource reclamations` lists it, and `ibmcloud resource reclamation-delete <reclamation id>` removes it for good. If you ran Step 1 in a VPC that was already there (Step 2), delete only the security group, the three subnets, the key and the address prefix, and leave the VPC and its public gateway. Delete the local files `v2v-lab-key`, `v2v-lab-key.pub`, `v2v-lab-cli-key.json` and `classic-cos-key.json`. The Object Storage instance can only be deleted when its buckets are gone, and Terraform's destroy removes the install bucket. List with `ibmcloud resource search 'tags:"project:vsphere-2-vpc"'` to check that nothing remains. Classic servers are not touched.
 
 ## Where to go next
 

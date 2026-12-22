@@ -3,18 +3,19 @@ package moves
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classic"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/engine"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/classic"
+	"github.com/neil1taylor/vm-2-vpc/internal/engine"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // clKey is an obvious fake Classic key; no test uses a real one.
@@ -260,7 +261,8 @@ func TestProposeClassicRefusals(t *testing.T) {
 		}, "classic-permission-missing"},
 		"no recorded password": {func(s *classic.Server, _ *ProposeRequest, _ *fakeClassic) { s.RootPasswordRecorded = false }, "classic-no-recorded-password"},
 		"storage not accepted": {func(_ *classic.Server, r *ProposeRequest, _ *fakeClassic) { r.AcceptNetworkStorageLeft = false }, "classic-network-storage"},
-		"keeps the address":    {func(_ *classic.Server, r *ProposeRequest, _ *fakeClassic) { r.IP = "10.118.0.10" }, "classic-address-cannot-move"},
+		"keeps the address":    {func(_ *classic.Server, r *ProposeRequest, _ *fakeClassic) { r.IP = "10.118.0.10" }, "classic-keep-address-read-way"},
+		"public address":       {func(_ *classic.Server, r *ProposeRequest, _ *fakeClassic) { r.IP = "203.0.113.10" }, "classic-public-address-cannot-move"},
 		"13 data": {func(s *classic.Server, _ *ProposeRequest, _ *fakeClassic) {
 			for i := 0; i < 13; i++ {
 				s.Disks = append(s.Disks, classic.Disk{Device: fmt.Sprint(10 + i), Name: "d", SizeBytes: 10 * gib})
@@ -592,15 +594,18 @@ func TestProposeClassicWarmLeavesTheConfigurationDiskOut(t *testing.T) {
 	}
 }
 
-func TestProposeClassicWarmRefusesAWindowsServerBecauseItsAgentIsNotBuilt(t *testing.T) {
+func TestProposeClassicWarmPlansAWindowsVirtualServerThroughTheAgent(t *testing.T) {
 	s := clServer()
 	s.OS, s.OSCode = "Windows Server 2022 Standard Edition (64 bit)", "WIN_2022-STD_64"
 	_, d := clDeps(s)
 	req := clRequest(plan.SourceClassicVSI)
 	req.Warm, req.StockImage = true, "ibm-windows-server-2022-full-standard-amd64-1"
-	_, _, err := d.Propose(context.Background(), req)
-	if !ocHas(ocCodes(err), "plan-agent-windows-not-built") {
+	p, _, err := d.Propose(context.Background(), req)
+	if err != nil {
 		t.Fatalf("%v", err)
+	}
+	if p.SourceMode != plan.SourceModeAgent || !p.Guest.IsWindows() {
+		t.Fatalf("source mode %q guest %+v", p.SourceMode, p.Guest)
 	}
 }
 
@@ -654,5 +659,140 @@ func TestProposeClassicBareMetalWithNoRaidVolumeHasNoRaidNote(t *testing.T) {
 		if w.Code == "note-classic-raid" {
 			t.Fatalf("%v", w)
 		}
+	}
+}
+
+// accessVPC is the fake VPC that can also say whether a VPC has Classic access.
+type accessVPC struct {
+	*fakeVPC
+	access bool
+	err    error
+	asked  []string
+}
+
+func (a *accessVPC) ClassicAccess(_ context.Context, vpcName string) (bool, error) {
+	a.asked = append(a.asked, vpcName)
+	return a.access, a.err
+}
+
+// keepDeps proposes a Windows virtual server, read by image, into a subnet whose range holds its private address.
+func keepDeps(a *accessVPC) (Deps, ProposeRequest) {
+	s := clServer()
+	s.OS, s.OSCode = "Windows Server 2022 Standard Edition (64 bit)", "WIN_2022-STD_64"
+	_, d := clDeps(s)
+	v, _ := d.NewVPC("", "")
+	a.fakeVPC = v.(*fakeVPC)
+	a.fakeVPC.subnet.CIDR = "10.118.0.0/24"
+	d.NewVPC = func(string, string) (VPC, error) { return a, nil }
+	req := clRequest(plan.SourceClassicVSI)
+	req.StockImage = "ibm-windows-server-2022-full-standard-amd64-1"
+	req.IP = "10.118.0.10"
+	return d, req
+}
+
+func TestProposeClassicKeepsThePrivateAddress(t *testing.T) {
+	a := &accessVPC{}
+	d, req := keepDeps(a)
+	p, warns, err := d.Propose(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Classic.KeepAddress || p.Target.IP != "10.118.0.10" || !p.KeepsPrivateAddress() {
+		t.Fatalf("classic %+v target ip %q", p.Classic, p.Target.IP)
+	}
+	if len(a.asked) != 1 || a.asked[0] != "v2v-vpc" {
+		t.Errorf("Classic access asked of %v", a.asked)
+	}
+	var note bool
+	for _, w := range warns {
+		note = note || w.Code == "note-classic-keep-address"
+	}
+	if !note {
+		t.Errorf("no note-classic-keep-address in %v", warns)
+	}
+}
+
+func TestProposeClassicNewAddressDoesNotAskForClassicAccess(t *testing.T) {
+	a := &accessVPC{access: true}
+	d, req := keepDeps(a)
+	req.IP = ""
+	if _, _, err := d.Propose(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.asked) != 0 {
+		t.Errorf("Classic access asked of %v for a plan that keeps no address", a.asked)
+	}
+}
+
+func TestKeepingThePrivateAddressIsRefusedForAVPCWithClassicAccess(t *testing.T) {
+	for name, tc := range map[string]struct {
+		a    *accessVPC
+		code string
+	}{
+		"classic access": {&accessVPC{access: true}, "classic-keep-address-classic-access"},
+		"unread":         {&accessVPC{err: errors.New("403 forbidden")}, "classic-keep-address-vpc-unread"},
+	} {
+		d, req := keepDeps(tc.a)
+		_, _, err := d.Propose(context.Background(), req)
+		if !ocHas(ocCodes(err), tc.code) {
+			t.Errorf("%s: propose: want %s, got %v", name, tc.code, err)
+		}
+		p := keepPrivateClassicPlan()
+		if err := checkKeptClassicAddressVPC(context.Background(), tc.a, p); !ocHas(ocCodes(err), tc.code) {
+			t.Errorf("%s: check: want %s, got %v", name, tc.code, err)
+		}
+	}
+	if err := checkKeptClassicAddressVPC(context.Background(), &accessVPC{access: true}, plan.Plan{Classic: &plan.Classic{PrivateIP: "10.118.0.10"}}); err != nil {
+		t.Errorf("a plan that keeps no address was refused: %v", err)
+	}
+}
+
+func keepPrivateClassicPlan() plan.Plan {
+	return plan.Plan{Kind: plan.SourceClassicVSI, Classic: &plan.Classic{PrivateIP: "10.118.0.10", KeepAddress: true, ReadWay: plan.ReadWayImage},
+		Target: plan.Target{VPC: "v2v-vpc", IP: "10.118.0.10"}}
+}
+
+// A Classic server's boot disk goes onto a boot volume of the size the request names, smaller than the disk (spec 23): the
+// plan keeps the disk's own size, so the move can tell the volume is smaller.
+func TestProposeClassicWithShrinkBootToMakesASmallerBootVolume(t *testing.T) {
+	_, d := clDeps(clServer())
+	req := clRequest(plan.SourceClassicVSI)
+	req.ShrinkBootToGB = 12
+	p, warns, err := d.Propose(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot := p.Disks[0]
+	if p.Target.ShrinkBootToGB != 12 || boot.CapacityGB != 12 || boot.SizeBytes != 25*gib || p.Disks[2].CapacityGB < 100 {
+		t.Fatalf("target %+v disks %+v", p.Target, p.Disks)
+	}
+	if _, ok := warning(warns, "note-vsi-boot-disk-shrunk"); !ok {
+		t.Errorf("no shrink warning in %v", warns)
+	}
+}
+
+func TestProposeClassicWithShrinkBootToRaisesTheVolumeToTheImageMinimumNotBelow(t *testing.T) {
+	_, d := clDeps(clServer())
+	h := &harness{vpc: &fakeVPC{subnet: vpc.SubnetDetail{ID: "sn-1", Name: "v2v-sn", Zone: "eu-de-3", CIDR: "10.250.0.0/24", VPC: "v2v-vpc", ResourceGroup: "vsphere-2-vpc-rg"}, minGB: map[string]int{"ibm-ubuntu-22-04-5-minimal-amd64-1": 20}}}
+	d.NewVPC = func(string, string) (VPC, error) { return h.vpc, nil }
+	req := clRequest(plan.SourceClassicVSI)
+	req.ShrinkBootToGB = 12
+	p, _, err := d.Propose(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Disks[0].CapacityGB != 20 {
+		t.Errorf("the boot volume is %d GB, want the image minimum 20", p.Disks[0].CapacityGB)
+	}
+}
+
+func TestProposeShrinkBootToIsRefusedOnABareMetalTarget(t *testing.T) {
+	_, d := clDeps(clServer())
+	req := clRequest(plan.SourceClassicVSI)
+	req.ShrinkBootToGB = 12
+	req.TargetKind, req.BiosToUEFI = plan.TargetBareMetal, plan.BiosConvert
+	_, _, err := d.Propose(context.Background(), req)
+	if err == nil || !strings.Contains(err.Error(), "shrinkBootToGB") {
+		t.Errorf("a bare metal target with shrinkBootToGB: %v", err)
 	}
 }

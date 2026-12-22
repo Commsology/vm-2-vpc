@@ -15,7 +15,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // RenameRulePath is the udev rule that gives the new server's virtio card the name the old card had.
@@ -44,6 +44,9 @@ type Guest struct {
 	// of /etc.
 	Links  []string
 	Masked []string
+	// Tools are the network tools whose folders (/etc/netplan, /etc/NetworkManager) exist in the guest, which holds
+	// when the folders are empty.
+	Tools []string
 }
 
 // Input names the source's MAC addresses. With OldMACs empty (a Veeam move, which does not report them) every
@@ -68,6 +71,7 @@ const (
 	kindIfcfg
 	kindKeyfile
 	kindUdev
+	kindInterfaces
 )
 
 const persistentNetRules = "/etc/udev/rules.d/70-persistent-net.rules"
@@ -81,6 +85,8 @@ func kindOf(p string) int {
 		return kindIfcfg
 	case dir == "/etc/NetworkManager/system-connections" && strings.HasSuffix(base, ".nmconnection"):
 		return kindKeyfile
+	case p == "/etc/network/interfaces" || (dir == "/etc/network/interfaces.d" && ifacesFolderName.MatchString(base)):
+		return kindInterfaces
 	case dir == "/etc/udev/rules.d" && strings.HasSuffix(base, ".rules"):
 		return kindUdev
 	}
@@ -209,9 +215,21 @@ func Rewrite(g Guest, in Input) Result {
 			changed[RenameRulePath] = true
 		}
 	}
+	// No definition can take the new card: it has another name than the source's and no MAC address ties it to one.
+	driverFile := ""
+	if !live && oldName == "" && len(carriedFiles) == 0 && len(unreadable) == 0 && !hasFile(files, RenameRulePath) && !hasWorkingEntry(files) {
+		driverFile = addDriverDHCP(files, g.Tools, &res)
+	}
 	sort.Slice(res.Write, func(i, j int) bool { return res.Write[i].Path < res.Write[j].Path })
 	sort.Slice(res.Backup, func(i, j int) bool { return res.Backup[i].Path < res.Backup[j].Path })
 
+	if driverFile != "" {
+		code := "note-net-driver-dhcp-added"
+		if strings.HasPrefix(driverFile, "/etc/network/") {
+			code = "note-net-ifupdown-added"
+		}
+		res.Notes = append(res.Notes, help.New(code, driverFile, BackupDir))
+	}
 	if unknownSet {
 		res.Notes = append(res.Notes, unknown)
 	}
@@ -325,6 +343,15 @@ func sortedKeys(m map[string]bool) []string {
 func contains(list []string, s string) bool {
 	for _, x := range list {
 		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func hasFile(files []File, p string) bool {
+	for _, f := range files {
+		if f.Path == p {
 			return true
 		}
 	}

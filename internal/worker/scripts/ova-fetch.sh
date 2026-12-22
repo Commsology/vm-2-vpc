@@ -3,6 +3,8 @@ set -euo pipefail
 # download that takes a long time. It downloads the OVA to the scratch volume, checks its SHA-256 when one is given,
 # and writes each disk, in the order given, onto its target volume with qemu-img.
 #
+# For a disk image the control side also sends FORMAT (the qemu-img name of its format: qcow2, vmdk, vpc, vhdx or raw) and
+# VIRTUAL_BYTES (the size its header gave); the file is then the one disk and is not a tar.
 # The control side sends SHA256, TOTAL_BYTES, SCRATCH_BYTES, TARGET_DEVS and WHOLE_DRIVE (1 when the targets are bare
 # metal drives, which are written whole, zeros included) in the script text; none is a secret.
 # Standard input holds the secrets and the disks: first "URL <the https address>", then, "RESOLVE
@@ -159,6 +161,92 @@ if [ -n "${SHA256:-}" ]; then
   if [ "$got" != "$want" ]; then echo "sha256 mismatch: want $want got $got"; finish 3; fi
 fi
 
+# A disk image (FORMAT is set, to the name qemu-img gives the format) is one file and is the one disk: it is not a tar, so
+# nothing is extracted. It is read with the format named, never guessed, and refused when it reaches outside itself.
+if [ -n "${FORMAT:-}" ]; then
+  fmt=$FORMAT
+  file="$scratch/ova.tar"
+  bad_image() { echo "the image is not one the worker will take: $1"; finish 12; }
+  { [ -f "$file" ] && [ ! -L "$file" ]; } || bad_image "the downloaded file is not a regular file"
+  IFS=' ' read -r dev _ <<< "$disklist"
+  [ -n "$dev" ] || bad_image "no target was given"
+  progress "write 0 $total"
+  qerr=$(mktemp)
+  info=$(qemu-img info --output=json -f "$fmt" "$file" 2> "$qerr") || { echo "qemu-img could not read the image as $fmt: $(tail -n 2 "$qerr")"; rm -f "$qerr"; finish 5; }
+  rm -f "$qerr"
+  # the JSON is read as JSON: the top-level format must be the one named; no key may name a backing file, a data file or
+  # a file that is not the image itself (a qcow2 can name a data file, and a VMDK extents, that read any file on the worker)
+  verdict=$(printf '%s' "$info" | python3 -I -c '
+import json, sys
+fmt, file = sys.argv[1], sys.argv[2]
+j = json.loads(sys.stdin.read())
+if not isinstance(j, dict): sys.exit(1)
+if j.get("format") != fmt:
+    print("format " + str(j.get("format"))); sys.exit(0)
+seen, data = [], []
+def walk(o):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k.endswith("filename"): seen.append((k, v))
+            if k.startswith("data-file"): data.append(k)
+            walk(v)
+    elif isinstance(o, list):
+        for v in o: walk(v)
+walk(j)
+if data: print("datafile")
+elif any(k != "filename" for k, _ in seen): print("backing")
+elif any(v != file for _, v in seen): print("foreign")
+elif not seen: print("none")
+else: print("ok %d" % j.get("virtual-size", 0))
+' "$fmt" "$file" 2> /dev/null) || verdict=unreadable
+  case "$verdict" in
+    ok\ *) ;;
+    format*) bad_image "the file is not a $fmt image (qemu-img says ${verdict#format })" ;;
+    datafile) bad_image "the image names an external data file" ;;
+    backing) bad_image "the image names a backing file" ;;
+    foreign) bad_image "the image names a file that is not the image itself" ;;
+    none) bad_image "the image names no file" ;;
+    *) bad_image "qemu-img gave no readable description of the image" ;;
+  esac
+  size=${verdict#ok }
+  # a VHD is sized from its geometry unless told to use the footer's current size (finding S-515): the size is read, and the
+  # disk written, with that option, as the Classic image fetch does
+  src=(-f "$fmt" "$file")
+  if [ "$fmt" = vpc ]; then
+    opts="driver=vpc,force_size_calc=current_size,file.filename=$file"
+    size=$(qemu-img info --output=json --image-opts "$opts" 2> /dev/null | python3 -I -c 'import sys, json; print(json.load(sys.stdin).get("virtual-size", ""))' 2> /dev/null) || size=
+    src=(--image-opts "$opts")
+  fi
+  if [ "$size" != "${VIRTUAL_BYTES:-}" ]; then
+    echo "the image is ${size:-of an unreadable size} bytes by qemu-img and ${VIRTUAL_BYTES:-unknown} bytes by the plan"
+    finish 11
+  fi
+  devsize=$(blockdev --getsize64 "$devdir/$dev" 2> /dev/null || echo 0)
+  zero=()
+  if [ "${WHOLE_DRIVE:-}" = 1 ]; then zero=(-S 0); fi
+  qemu-img convert -p ${zero[@]+"${zero[@]}"} "${src[@]}" -O raw "$devdir/$dev" > "$state/convert.out" 2>&1 &
+  qpid=$!
+  while kill -0 "$qpid" 2> /dev/null; do
+    pct=$(tr '\r' '\n' < "$state/convert.out" | grep -o '[0-9.]*/100%' | tail -n 1 | cut -d/ -f1)
+    part=$(awk -v p="${pct:-0}" -v s="$devsize" 'BEGIN { printf "%d", p * s / 100 }')
+    progress "write $part $total"
+    sleep "$poll"
+  done
+  wait "$qpid"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "qemu-img could not write the image onto $dev (exit $rc)"
+    tr '\r' '\n' < "$state/convert.out" | tail -n 4
+    finish 6
+  fi
+  cleared=$(clear_tail "$devdir/$dev" "$size") || { echo "could not clear what lies after the disk on $dev"; finish 6; }
+  echo "$dev ${cleared#cleared }" >> "$state/ova.cleared"
+  echo "$dev $devsize" >> "$state/ova.disks"
+  sync
+  progress "done $devsize $total"
+  finish 0
+fi
+
 re='^[A-Za-z0-9_+][A-Za-z0-9._+ -]*$'
 # every member must be a regular file with a plain name that is a disk of the plan or a descriptor file
 names=$(tar -tf "$scratch/ova.tar") || { echo "the OVA cannot be read as a tar file"; finish 5; }
@@ -259,7 +347,7 @@ progress "done $written $total"
 finish 0
 RUN
 OVA_STATE="$state" OVA_SECRETS="$secrets" OVA_SCRATCH="$scratch" OVA_DEV_DIR="${OVA_DEV_DIR:-/dev}" OVA_POLL="${OVA_POLL:-5}" \
-  SHA256="${SHA256:-}" TOTAL_BYTES="${TOTAL_BYTES:-0}" WHOLE_DRIVE="${WHOLE_DRIVE:-}" setsid nohup bash "$state/ova-run.sh" > /dev/null 2>&1 < /dev/null &
+  SHA256="${SHA256:-}" TOTAL_BYTES="${TOTAL_BYTES:-0}" WHOLE_DRIVE="${WHOLE_DRIVE:-}" FORMAT="${FORMAT:-}" VIRTUAL_BYTES="${VIRTUAL_BYTES:-}" setsid nohup bash "$state/ova-run.sh" > /dev/null 2>&1 < /dev/null &
 echo $! > "$state/ova.pid"
 started=1
 echo started

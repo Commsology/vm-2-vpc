@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/auth"
+	"github.com/neil1taylor/vm-2-vpc/internal/auth"
 )
 
 // SessionCookie is the name of the cookie that names a browser session.

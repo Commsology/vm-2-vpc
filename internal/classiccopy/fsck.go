@@ -26,6 +26,8 @@ type ExecFsck struct {
 // NewFsck is the Fsck of the worker.
 func NewFsck() Fsck { return &ExecFsck{Run: runCommand, Look: exec.LookPath} }
 
+func lookPath(file string) (string, error) { return exec.LookPath(file) }
+
 func runCommand(name string, args ...string) (string, error) {
 	out, err := exec.Command(name, args...).CombinedOutput()
 	if err != nil {

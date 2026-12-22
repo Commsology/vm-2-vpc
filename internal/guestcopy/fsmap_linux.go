@@ -4,6 +4,7 @@ package guestcopy
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"unsafe"
 
@@ -15,10 +16,13 @@ const fsIocGetfsmap = 0xC0C0583B
 
 // Fsmap lists a mounted filesystem's used extents with FS_IOC_GETFSMAP (kernel 4.12 and later, ext4 and XFS, run as root).
 // Only the lab exercises the ioctl itself; the paging and the reading of records are tested against a fake.
-type Fsmap struct{}
+type Fsmap struct {
+	// Note, when set, is given one line per listing: how many used bytes the kernel's map left out and the list adds (#713).
+	Note func(line string)
+}
 
 // Used implements FSMapper. It opens the mount point read-only.
-func (Fsmap) Used(p Partition) ([]Extent, error) {
+func (f Fsmap) Used(p Partition) ([]Extent, error) {
 	fd, err := unix.Open(p.Mount, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, noFsmap("the mount point is not a plain directory") // a symlink, or gone: read the partition whole
@@ -33,13 +37,16 @@ func (Fsmap) Used(p Partition) ([]Extent, error) {
 	if err := verifyMount(uint64(st.Dev), int64(fs.Type), p.Major, p.Minor); err != nil {
 		return nil, err
 	}
-	ext, err := fsmapExtents(func(buf []byte) error {
+	ext, added, err := fsmapUsed(func(buf []byte) error {
 		_, _, e := unix.Syscall(unix.SYS_IOCTL, d.Fd(), fsIocGetfsmap, uintptr(unsafe.Pointer(&buf[0])))
 		if e != 0 {
 			return e
 		}
 		return nil
-	}, encodeDev(p.Major, p.Minor), 1024)
+	}, encodeDev(p.Major, p.Minor), 1024, p.Length)
+	if err == nil && f.Note != nil {
+		f.Note(fmt.Sprintf("%s: the kernel's map left %d bytes neither used nor free; they are read as used", p.Mount, added))
+	}
 	if errors.Is(err, unix.ENOTTY) || errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.ENOSYS) {
 		return nil, noFsmap("the kernel cannot list the extents of this filesystem (" + err.Error() + ")")
 	}

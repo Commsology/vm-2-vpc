@@ -23,7 +23,7 @@ export default function Start({ flow }: StepProps) {
     const unchanged = !!flow.savedId && JSON.stringify(plan) === flow.savedJson;
     // an edited OVA plan carries its link without the query, so it goes with the id of the plan it came from; v2vd puts
     // that plan's own link back and never reads any other plan
-    const req: StartRequest = unchanged ? { mode, planId: flow.savedId } : plan.ova && flow.savedId ? { mode, plan, planId: flow.savedId } : { mode, plan };
+    const req: StartRequest = unchanged ? { mode, planId: flow.savedId } : (plan.ova || plan.image) && flow.savedId ? { mode, plan, planId: flow.savedId } : { mode, plan };
     try {
       const rec = await api.startMove(req);
       resetWizard();

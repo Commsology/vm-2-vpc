@@ -90,6 +90,15 @@ export const ovaPlan: Plan = {
   ova: { url: 'https://s3.eu-de.example/bucket/web01.ova', sha256: 'ab'.repeat(32), totalFileBytes: 3000, largestDiskBytes: 3000 },
 };
 
+/** A cold disk image plan as v2vd shows it: the link has no query string. */
+export const imagePlan: Plan = {
+  ...ovaPlan,
+  source: 'image',
+  ova: undefined,
+  image: { url: 'https://s3.eu-de.example/bucket/noble.qcow2', format: 'qcow2', totalFileBytes: 3000, virtualBytes: 42949672960 },
+  disks: [{ key: 0, name: 'noble.qcow2', sizeBytes: 42949672960, role: 'boot', capacityGB: 40, volumeProfile: 'general-purpose', datastore: '', datastoreType: '' }],
+};
+
 /** A cold OpenShift Virtualization plan as v2vd shows it. */
 export const ocpvPlan: Plan = {
   ...ovaPlan,
@@ -126,6 +135,17 @@ export const classicServer = {
   rescueAllowed: true,
   objectStorage: false,
   rootPasswordRecorded: true,
+};
+
+/** What GET /classic/virtual-servers/list answers for an account with two servers. */
+export const classicList = {
+  servers: [
+    { id: 1001, hostname: 'web01.example.test', datacenter: 'fra02', os: 'Ubuntu 22.04-64 Minimal for VSI', cores: 4, memoryMB: 8192, disks: 2, diskBytes: 125 * 1024 ** 3, powerState: 'on', privateIP: '10.118.0.10', publicIP: '203.0.113.10' },
+    { id: 1002, hostname: 'db02.example.test', datacenter: 'ams03', os: 'Red Hat Enterprise Linux 9', cores: 2, memoryMB: 4096, disks: 1, diskBytes: 25 * 1024 ** 3, powerState: 'off', privateIP: '10.118.0.11', publicIP: '' },
+  ],
+  limit: 500,
+  more: false,
+  account: { id: 1234567, name: 'Example Company' },
 };
 
 /** A cold plan for a Classic virtual server as v2vd shows it. */

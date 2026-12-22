@@ -37,6 +37,8 @@ for f in \
   "$ETC"/sysconfig/network-scripts/ifcfg-* \
   "$ETC"/sysconfig/network/ifcfg-* \
   "$ETC"/NetworkManager/system-connections/*.nmconnection \
+  "$ETC"/network/interfaces \
+  "$ETC"/network/interfaces.d/* \
   "$ETC"/udev/rules.d/*.rules \
   "$ETC"/cloud/cloud.cfg \
   "$ETC"/cloud/cloud.cfg.d/*.cfg \

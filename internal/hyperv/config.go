@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/settings"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/settings"
 )
 
 // Config is the Hyper-V settings: one host reached over WinRM with TLS, and the SMB share that holds its VM folders.

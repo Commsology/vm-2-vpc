@@ -8,14 +8,14 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
 )
 
 func ext(o, l uint64) guestcopy.Extent { return guestcopy.Extent{Offset: o, Length: l} }
 
 func TestStepsZeroTheGapsOnlyInTheStockImageAreaOfABootDisk(t *testing.T) {
 	list := []guestcopy.Extent{ext(64<<10, 128<<10), ext(1*mib, 64<<10)}
-	boot := Steps(list, 2*mib, true)
+	boot := Steps(list, 2*mib, ZeroStockArea)
 	want := []Step{{0, 64 << 10, true}, {64 << 10, 128 << 10, false}, {192 << 10, 1*mib - 192<<10, true}, {1 * mib, 64 << 10, false}, {1*mib + 64<<10, 1*mib - 64<<10, true}}
 	if !reflect.DeepEqual(boot, want) {
 		t.Fatalf("boot: got %+v", boot)
@@ -23,7 +23,7 @@ func TestStepsZeroTheGapsOnlyInTheStockImageAreaOfABootDisk(t *testing.T) {
 	if got := Total(boot); got != 2*mib {
 		t.Errorf("total %d", got)
 	}
-	data := Steps(list, 2*mib, false)
+	data := Steps(list, 2*mib, ZeroNone)
 	if want := []Step{{64 << 10, 128 << 10, false}, {1 * mib, 64 << 10, false}}; !reflect.DeepEqual(data, want) {
 		t.Fatalf("data: got %+v", data)
 	}
@@ -34,7 +34,7 @@ func TestStepsZeroTheGapsOnlyInTheStockImageAreaOfABootDisk(t *testing.T) {
 
 func TestStepsStopZeroingAtTheStockImageLimit(t *testing.T) {
 	limit := uint64(StockImageBytes)
-	steps := Steps([]guestcopy.Extent{ext(limit-64<<10, 64<<10), ext(limit+1<<30, 64<<10)}, limit+2<<30, true)
+	steps := Steps([]guestcopy.Extent{ext(limit-64<<10, 64<<10), ext(limit+1<<30, 64<<10)}, limit+2<<30, ZeroStockArea)
 	var zeroed uint64
 	for _, s := range steps {
 		if s.Zero {
@@ -72,7 +72,7 @@ func TestCopyWritesExtentsAndZeroedGapsAndLeavesTheRestAlone(t *testing.T) {
 	size := 2 * mib
 	src := bytes.Repeat([]byte("s"), size)
 	dst := &memDst{b: bytes.Repeat([]byte("x"), 3*mib)}
-	steps := Steps([]guestcopy.Extent{ext(64<<10, 64<<10), ext(1*mib+64<<10, 64<<10)}, uint64(size), true)
+	steps := Steps([]guestcopy.Extent{ext(64<<10, 64<<10), ext(1*mib+64<<10, 64<<10)}, uint64(size), ZeroStockArea)
 	var last uint64
 	w, err := Copy(bytes.NewReader(src), dst, steps, func(done uint64) { last = done })
 	if err != nil {
@@ -101,7 +101,7 @@ func TestCopyWritesExtentsAndZeroedGapsAndLeavesTheRestAlone(t *testing.T) {
 func TestCopyOfADataDiskLeavesGapsUntouched(t *testing.T) {
 	src := bytes.Repeat([]byte("s"), mib)
 	dst := &memDst{b: bytes.Repeat([]byte("x"), mib)}
-	if _, err := Copy(bytes.NewReader(src), dst, Steps([]guestcopy.Extent{ext(64<<10, 64<<10)}, mib, false), func(uint64) {}); err != nil {
+	if _, err := Copy(bytes.NewReader(src), dst, Steps([]guestcopy.Extent{ext(64<<10, 64<<10)}, mib, ZeroNone), func(uint64) {}); err != nil {
 		t.Fatal(err)
 	}
 	if dst.b[0] != 'x' || dst.b[64<<10] != 's' || dst.b[128<<10] != 'x' {
@@ -155,5 +155,28 @@ func TestExtentsFileRoundTrip(t *testing.T) {
 	}
 	if _, err := ReadExtents(p); err == nil {
 		t.Error("a bad line was read")
+	}
+}
+
+// A bare metal drive holds the stock image's data past the 64 GiB a virtual server's volume is made from, and a drive is reused
+// between runs, so on a bare metal target every disk, data disks too, has its gaps zeroed up to the disk's whole size.
+func TestStepsZeroTheGapsOfTheWholeDiskOnABareMetalDrive(t *testing.T) {
+	limit := uint64(StockImageBytes)
+	list := []guestcopy.Extent{ext(64<<10, 64<<10), ext(limit+1<<30, 64<<10)}
+	size := limit + 2<<30
+	steps := Steps(list, size, ZeroAll)
+	if got := Total(steps); got != size {
+		t.Fatalf("a whole-drive copy writes %d bytes of a %d byte disk", got, size)
+	}
+	copied, _ := Split(steps)
+	if copied != 128<<10 {
+		t.Errorf("copied %d", copied)
+	}
+	data := Steps([]guestcopy.Extent{ext(64<<10, 64<<10)}, mib, ZeroAll)
+	if want := []Step{{0, 64 << 10, true}, {64 << 10, 64 << 10, false}, {128 << 10, mib - 128<<10, true}}; !reflect.DeepEqual(data, want) {
+		t.Fatalf("a data disk: got %+v", data)
+	}
+	if got := Steps(list, size, ZeroNone); len(got) != 2 {
+		t.Errorf("no zeroing wrote %+v", got)
 	}
 }

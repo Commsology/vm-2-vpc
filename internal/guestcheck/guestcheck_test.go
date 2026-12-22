@@ -15,6 +15,8 @@ func files(m map[string]string) func(string) ([]byte, error) {
 	}
 }
 
+func hasNft(string) (string, error) { return "/usr/sbin/nft", nil }
+
 const mounts = `26 1 253:0 / / rw,relatime shared:1 - ext4 /dev/vda1 rw
 27 26 253:1 / /boot/efi rw,relatime shared:2 - vfat /dev/vda15 rw
 28 26 0:30 / /proc rw - proc proc rw
@@ -28,18 +30,18 @@ func TestAHealthySystemReportsItsKernelAndNothingToWarnOf(t *testing.T) {
 		"/proc/sys/kernel/osrelease":       "6.8.0-1069-ibm\n",
 		"/sys/kernel/security/lockdown":    "[none] integrity confidentiality\n",
 		"/proc/sys/kernel/hung_task_panic": "0\n",
-	}), strings.NewReader("26 1 253:0 / / rw,relatime shared:1 - ext4 /dev/vda1 rw\n"))
+	}), strings.NewReader("26 1 253:0 / / rw,relatime shared:1 - ext4 /dev/vda1 rw\n"), hasNft)
 	if f.Kernel != "6.8.0-1069-ibm" || f.NoTracker != "" || f.HungTaskPanic || len(f.Unfreezable) != 0 {
 		t.Fatalf("%+v", f)
 	}
 }
 
 func TestAnOldKernelAndLockdownSayWhyThereIsNoTracker(t *testing.T) {
-	f := Read(files(map[string]string{"/proc/sys/kernel/osrelease": "3.10.0-1160.el7.x86_64"}), strings.NewReader(""))
+	f := Read(files(map[string]string{"/proc/sys/kernel/osrelease": "3.10.0-1160.el7.x86_64"}), strings.NewReader(""), hasNft)
 	if !strings.Contains(f.NoTracker, "older than 5.14") {
 		t.Fatalf("%+v", f)
 	}
-	f = Read(files(map[string]string{"/proc/sys/kernel/osrelease": "6.8.0", "/sys/kernel/security/lockdown": "none integrity [confidentiality]"}), strings.NewReader(""))
+	f = Read(files(map[string]string{"/proc/sys/kernel/osrelease": "6.8.0", "/sys/kernel/security/lockdown": "none integrity [confidentiality]"}), strings.NewReader(""), hasNft)
 	if !strings.Contains(f.NoTracker, "lockdown") {
 		t.Fatalf("%+v", f)
 	}
@@ -51,15 +53,26 @@ func TestHungTaskPanicIsReadFromTheKernelSetting(t *testing.T) {
 		if in != "" {
 			m["/proc/sys/kernel/hung_task_panic"] = in
 		}
-		if got := Read(files(m), strings.NewReader("")).HungTaskPanic; got != want {
+		if got := Read(files(m), strings.NewReader(""), hasNft).HungTaskPanic; got != want {
 			t.Errorf("%q: %v", in, got)
 		}
 	}
 }
 
 func TestOnlyWritableFilesystemsOnADiskThatCannotBeFrozenAreListed(t *testing.T) {
-	f := Read(files(map[string]string{"/proc/sys/kernel/osrelease": "6.8.0"}), strings.NewReader(mounts))
+	f := Read(files(map[string]string{"/proc/sys/kernel/osrelease": "6.8.0"}), strings.NewReader(mounts), hasNft)
 	if len(f.Unfreezable) != 2 || f.Unfreezable[0].Path != "/data" || f.Unfreezable[0].FSType != "zfs" || f.Unfreezable[1].Path != "/srv" {
 		t.Fatalf("the FAT boot partition, proc and the read-only mount must not be listed: %+v", f.Unfreezable)
+	}
+}
+
+func TestAMachineWithNoNftReportsTheMissingFenceProgram(t *testing.T) {
+	missing := func(name string) (string, error) { return "", errors.New(name + " not found") }
+	m := map[string]string{"/proc/sys/kernel/osrelease": "5.14.0-687.69.2.el9_8.x86_64"}
+	if !Read(files(m), strings.NewReader(""), missing).NoNft {
+		t.Error("a machine with no nft must say so")
+	}
+	if Read(files(m), strings.NewReader(""), hasNft).NoNft {
+		t.Error("a machine with nft must not")
 	}
 }

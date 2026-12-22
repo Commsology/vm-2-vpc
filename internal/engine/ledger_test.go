@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // saved is what the ledger last flushed, standing in for the record on disk.

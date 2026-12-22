@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // Fixture provenance. The raw run files do not hold a full BCD device blob, so every blob below is

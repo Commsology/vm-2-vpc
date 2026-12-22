@@ -19,7 +19,8 @@ import HelpNotice from '../components/HelpNotice';
 import LoadError from '../components/LoadError';
 import { formatShortTime, moveSourceLabel } from '../format';
 import PageHeader from '../components/PageHeader';
-import { followLink, Link } from '../router';
+import { Link } from '../router';
+import { followNewPlanLink } from '../wizard';
 import { useDocumentTitle } from '../title';
 
 type Checked = { kind: 'busy' } | { kind: 'ok'; warnings: HelpMessage[] } | { kind: 'refused'; error: unknown };
@@ -71,13 +72,13 @@ export default function Plans() {
       <PageHeader title="Saved plans" />
       {plans.length === 0 ? (
         <p>
-          <strong>No saved plans yet</strong>. <Link href="/plan">Plan a move</Link> to make one.
+          <strong>No saved plans yet</strong>. <Link href="/plan" onFollow={followNewPlanLink}>Plan a move</Link> to make one.
         </p>
       ) : (
         <TableContainer description="Newest first. Check again asks v2vd whether the plan would still be accepted now.">
           <TableToolbar aria-label="Saved plans">
             <TableToolbarContent>
-              <Button kind="primary" size="lg" href="/plan" renderIcon={Add} onClick={(e: React.MouseEvent<HTMLElement>) => followLink(e, '/plan')}>
+              <Button kind="primary" size="lg" href="/plan" renderIcon={Add} onClick={(e: React.MouseEvent<HTMLElement>) => followNewPlanLink(e)}>
                 Plan a move
               </Button>
             </TableToolbarContent>

@@ -2,7 +2,7 @@
 
 v2v plans and runs moves of vSphere VMs, Classic servers, Hyper-V VMs, OVA files, OpenShift Virtualization VMs and Veeam backups to IBM Cloud VPC servers.
 
-The source, the Terraform module and these pages are at <https://github.com/commsology/vsphere-2-vpc>.
+The source, the Terraform module and these pages are at <https://github.com/commsology/vm-2-vpc>.
 
 ![v2v moves running vSphere VMs and other machines to IBM Cloud VPC servers. Sources are vSphere, Classic, Hyper-V, OVA, OpenShift Virtualization and Veeam. The control server runs v2vd and plans the move. A worker in your VPC copies and converts the disks. The new VPC server or bare metal server starts from them.](images/README.drawio.svg)
 
@@ -47,10 +47,28 @@ Tutorials:
 14. [Move a Classic virtual server to IBM Cloud VPC with v2v](tutorial-classic-vsi.md)
 15. [Move a Windows Classic server to IBM Cloud VPC with v2v](tutorial-classic-windows-vsi.md)
 16. [Move a running Classic Linux server to VPC with v2v](tutorial-classic-linux-warm.md)
-17. [Move a Classic bare metal server to VPC with v2v](tutorial-classic-bm.md)
+17. [Move a running vSphere VM to an IBM Cloud VPC server with v2v](tutorial-vsphere-vsi-warm.md)
+18. [Move a shut-down vSphere VM to an IBM Cloud VPC server with v2v](tutorial-vsphere-vsi-cold.md)
+19. [Move a shut-down vSphere VM to VPC bare metal with v2v](tutorial-vsphere-bm.md)
+20. [Move a Classic bare metal server to VPC with v2v](tutorial-classic-bm.md)
+21. [Move a Classic server to a VPC bare metal server with v2v](tutorial-classic-vsi-bm.md)
+22. [Move a Classic bare metal server to VPC bare metal with v2v](tutorial-classic-bm-to-bm.md)
+23. [Move an OVA file to an IBM Cloud VPC server with v2v](tutorial-ova.md)
+24. [Move an OpenShift Virtualization VM to an IBM Cloud VPC server with v2v](tutorial-ocpv.md)
+25. [Move a Hyper-V VM to an IBM Cloud VPC server with v2v](tutorial-hyperv.md)
+26. [Move a disk image from Object Storage to a VPC server with v2v](disk-images.md)
+27. [Move a disk image to an IBM Cloud VPC server with v2v](tutorial-disk-image.md)
+28. [Move a KVM or Proxmox guest to a VPC server with v2v](kvm-proxmox.md)
+29. [Move a KVM or Proxmox guest to an IBM Cloud VPC server with v2v](tutorial-kvm.md)
+30. [Move a VirtualBox, Xen or XenServer guest to a VPC server with v2v](virtualbox-xen.md)
+31. [Move a VirtualBox guest to an IBM Cloud VPC server with v2v](tutorial-virtualbox.md)
+32. [Move a Xen guest to an IBM Cloud VPC server with v2v](tutorial-xen.md)
+33. [Move a physical machine to a VPC server with v2v](physical-servers.md)
+34. [Move a physical machine to an IBM Cloud VPC server with v2v](tutorial-p2v.md)
 
 When a move fails, and when you finish:
 
-18. [Find out why a move failed in v2v and what to do next](failed-move.md)
-19. [Export move records from v2v for an audit or a removal](export-records.md)
-20. [Remove v2vd and its control VSI with Terraform](remove-with-terraform.md)
+35. [Find out why a move failed in v2v and what to do next](failed-move.md)
+36. [Export move records from v2v for an audit or a removal](export-records.md)
+37. [Remove v2vd and its control VSI with Terraform](remove-with-terraform.md)
+

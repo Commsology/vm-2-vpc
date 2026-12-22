@@ -22,6 +22,10 @@ if [ "$1" = --compare-versions ]; then
 fi
 echo "dpkg $*" >> "$FAKE_LOG"
 [ -z "$FAKE_DPKG_FAIL" ] || { echo "dpkg: error processing archive: $FAKE_DPKG_FAIL" >&2; exit 1; }
+# grub-efi-amd64-signed's post-install script fails when /boot/efi is not a mounted EFI partition (seen in the lab, P-508)
+if [ -n "$FAKE_DPKG_NEEDS_ESP" ] && [ "$1" = --refuse-downgrade ] && [ ! -e "$MOUNTED" ]; then
+  echo "Trying to migrate /boot/efi into esp config" >&2; echo " grub-efi-amd64-signed" >&2; exit 1
+fi
 for a; do
   case "$a" in *.deb)
     while read -r p text; do [ -n "$p" ] || continue; mkdir -p "$ROOT/$(dirname "$p")"; printf '%s\n' "$text" > "$ROOT/$p"; done < "$a" ;;

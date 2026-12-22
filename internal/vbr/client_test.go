@@ -15,7 +15,7 @@ import (
 )
 
 // fakeVBR is an httptest server that returns response shapes recorded in
-// docs/findings (P-01, P-03c, P-07, P-11).
+// the lab findings (P-01, P-03c, P-07, P-11).
 type fakeVBR struct {
 	t       *testing.T
 	mu      sync.Mutex

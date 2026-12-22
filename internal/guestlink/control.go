@@ -33,6 +33,9 @@ type Command struct {
 	Planned []uint64 `json:"planned,omitempty"`
 	// Stop carries the settings of OpStop.
 	Stop *StopSettings `json:"stop,omitempty"`
+	// Resync marks a compare that finishes a copy a lost worker had not received: blocks that differ from the new worker's
+	// volumes are not writes the tracker missed, so the compare sends them and does not check the tracker (#883).
+	Resync bool `json:"resync,omitempty"`
 }
 
 // StopSettings are the plan's settings for the stop of the source (spec 7.1).
@@ -110,6 +113,12 @@ type Report struct {
 	System *SystemFacts `json:"system,omitempty"`
 	// Log is what the agent did during the stop, kept in memory while the source is frozen and sent here (spec 7.1).
 	Log []string `json:"log,omitempty"`
+	// Notes are lines for the move's own log, which the control side writes: what the final pass had to retry (#872).
+	Notes []string `json:"notes,omitempty"`
+	// TrackerLost is set by a pass that did not run because the agent started with a tracker that holds no confirmed pass after
+	// the move's first copy: the server was rebooted, which removed the pinned tracker, and what was written since the last
+	// pass is not marked (#940). The move answers with a compare of every disk.
+	TrackerLost bool `json:"trackerLost,omitempty"`
 }
 
 // SystemFacts are the facts of the guest that the Classic API cannot give and only the agent can read: the answer to OpCheck.
@@ -122,9 +131,27 @@ type SystemFacts struct {
 	NoTracker string `json:"noTracker,omitempty"`
 	// HungTaskPanic is set when kernel.hung_task_panic is 1: a freeze that outlasts the hung-task timeout would reboot the source.
 	HungTaskPanic bool `json:"hungTaskPanic,omitempty"`
+	// NoNft is set when the program nft is not on the system, so the final pass cannot fence it (D459). A minimal RHEL 9 image has
+	// no nftables package.
+	NoNft bool `json:"noNft,omitempty"`
 	// Unfreezable lists the writable filesystems on a local disk that fsfreeze cannot freeze. Swap is not a mounted filesystem
 	// and is not listed.
 	Unfreezable []Unfreezable `json:"unfreezable,omitempty"`
+	// BitLocker lists the volumes of a Windows source that hold BitLocker-encrypted data (D386). Empty on Linux.
+	BitLocker []BitLockerVolume `json:"bitlocker,omitempty"`
+	// BitLockerUnreadable is set when the Windows agent could not tell which volumes are encrypted. Unknown is refused (D388).
+	BitLockerUnreadable bool `json:"bitlockerUnreadable,omitempty"`
+	// Volumes lists the size and free space of each fixed NTFS volume with a drive letter on a Windows source. The plan refuses
+	// a volume with too little free space for shadow copies (ShadowSpaceRefusals). Empty on Linux, and when the agent could not
+	// read them: a shadow copy that fails for lack of space is retried, so unknown is not refused.
+	Volumes []VolumeSpace `json:"volumes,omitempty"`
+}
+
+// VolumeSpace is the size and free space of one volume of a Windows source.
+type VolumeSpace struct {
+	Letter    string `json:"letter"`
+	SizeBytes uint64 `json:"sizeBytes"`
+	FreeBytes uint64 `json:"freeBytes"`
 }
 
 // Unfreezable is a mounted filesystem that cannot be frozen.

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // TargetBareMetal is the Target of a manifest entry for a move onto a bare metal server.
@@ -38,8 +38,9 @@ type BareMetalFacts struct {
 
 // DriveFact is the server drive one source disk went to.
 type DriveFact struct {
-	Disk   string `json:"disk"`
-	Drive  int    `json:"drive"`
+	Disk  string `json:"disk"`
+	Drive int    `json:"drive"`
+	// Path is the device name in the RAM environment the copy ran in; the running guest can name the drive differently.
 	Path   string `json:"path,omitempty"`
 	SizeGB int    `json:"sizeGB,omitempty"`
 }
@@ -144,7 +145,7 @@ func bareMetalLines(rec store.Record, now time.Time) []string {
 	for _, d := range drivesOf(rec) {
 		where := fmt.Sprintf("drive %d", d.Drive)
 		if d.Path != "" {
-			where += fmt.Sprintf(" (%s, %d GB)", d.Path, d.SizeGB)
+			where += fmt.Sprintf(" (%d GB; named %s in the RAM environment the copy ran in)", d.SizeGB, d.Path)
 		}
 		l = append(l, fmt.Sprintf("Drive:      %s on %s", d.Disk, where))
 	}

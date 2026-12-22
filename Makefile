@@ -1,6 +1,7 @@
 READER := internal/moves/embed/v2v-reader
 AGENT := internal/moves/embed/v2v-agent
 GUEST := internal/moves/embed/v2v-guest-linux
+GUEST_WINDOWS := internal/moves/embed/v2v-guest-windows.exe
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
 .PHONY: test vet build reader agent guest guest-embed guesttrack-object v2vd v2v-linux web bundle tf-test
@@ -20,14 +21,18 @@ reader:
 agent:
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o $(AGENT) ./cmd/v2v-agent
 
+# The Windows file is signed when V2V_SIGN_CERT_FILE is set (tools/sign-windows.sh) and built unsigned, with a notice, when not.
 # The in-guest warm-move agent: one static file each for Linux and Windows. The tool appends each move's settings to a copy.
 guest:
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o bin/v2v-guest-linux-amd64 ./cmd/v2v-guest
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o bin/v2v-guest-windows-amd64.exe ./cmd/v2v-guest
+	tools/sign-windows.sh bin/v2v-guest-windows-amd64.exe
 
 # v2vd and v2v embed the same file, so an agent move can put it on a Classic server.
 guest-embed:
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o $(GUEST) ./cmd/v2v-guest
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o $(GUEST_WINDOWS) ./cmd/v2v-guest
+	tools/sign-windows.sh $(GUEST_WINDOWS)
 
 # The agent's eBPF change tracker (section 4.1 of the warm-agent spec). Needs a clang that has the bpf target (on a Mac:
 # `brew install llvm`, then CLANG=/opt/homebrew/opt/llvm/bin/clang) and no bpftool. The object and the hash of its source are

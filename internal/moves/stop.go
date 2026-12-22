@@ -3,7 +3,7 @@ package moves
 import (
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // The stop's parts, in the spec's section 5.4: a clean shutdown, the conversion, and the creation and boot of the

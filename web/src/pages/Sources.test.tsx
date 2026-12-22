@@ -47,5 +47,17 @@ test('shows a failure with Retry, and has its own title', async () => {
   await screen.findByText('v2vd has no sources');
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await screen.findByText('paris-vc');
-  expect(document.title).toBe('Sources – vSphere to VPC');
+  expect(document.title).toBe('Sources – VM to VPC');
+});
+
+test('a Classic source shows the account its key reads, or why it could not be read, and other kinds have none', async () => {
+  const classic = (name: string, account: object) => ({ ...twoVCenters[0], name, kind: 'classic', default: name === 'acct-a', account });
+  installFakeApi({ 'GET /sources': { json: [classic('acct-a', { id: 1234567, name: 'Example Company' }), classic('acct-b', { note: 'the account could not be read (classic-access-denied)' }), twoVCenters[2]] } });
+  render(<Sources />);
+  await screen.findByText('acct-a');
+  expect(screen.getByRole('columnheader', { name: 'Account' })).toBeTruthy();
+  expect(cell('acct-a', 7)).toContain('1234567');
+  expect(cell('acct-a', 7)).toContain('Example Company');
+  expect(cell('acct-b', 7)).toBe('the account could not be read (classic-access-denied)');
+  expect(cell('vbr', 7)).toBe('Not applicable');
 });

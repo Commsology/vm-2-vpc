@@ -1,5 +1,5 @@
 // Package guestlink is the link between the in-guest agent (cmd/v2v-guest) and the move's worker (spec
-// docs/specs/2026-12-04-warm-agent.md, section 8.3). The agent dials out; the worker receives and writes the target volumes.
+// the warm-agent spec, section 8.3). The agent dials out; the worker receives and writes the target volumes.
 package guestlink
 
 import (

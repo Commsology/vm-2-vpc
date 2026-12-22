@@ -1,5 +1,5 @@
 // Package classiccopy copies a Classic server's source disk onto its target volume, reading only the blocks that its ext4
-// filesystems use (spec docs/specs/2026-12-03-classic-sources.md, step 6, D326, D327). The worker sees the source disk only as
+// filesystems use (the classic-sources spec, step 6, D326, D327). The worker sees the source disk only as
 // a read-only block device, so the package reads the partition table and each ext4 partition's block bitmaps itself, with no
 // mount and no help from the kernel, copies those blocks, and checks each copied ext4 partition with a read-only fsck. XFS
 // and every other type are read whole.
@@ -16,6 +16,11 @@ import (
 type Part struct {
 	Start, Length uint64
 	FS            string // "ext4" (also ext2 and ext3), "xfs", or empty for anything else
+	// Number is the partition's number in a GPT, which is its entry's place in the table plus one; zero for a partition of an
+	// MBR and for a filesystem that has the whole disk. Only a GPT partition can be made smaller (shrink.go).
+	Number int
+	// Sector is the sector size of the GPT the partition was read from, zero when there is none.
+	Sector int
 }
 
 const sectorMBR = 512
@@ -115,7 +120,7 @@ func readGPT(r io.ReaderAt, size uint64) ([]Part, error) {
 			if last < first {
 				return nil, errors.New("a GPT entry ends before it starts")
 			}
-			parts = append(parts, Part{Start: first * uint64(sector), Length: (last - first + 1) * uint64(sector)})
+			parts = append(parts, Part{Start: first * uint64(sector), Length: (last - first + 1) * uint64(sector), Number: n + 1, Sector: sector})
 		}
 		return finish(r, parts, size)
 	}

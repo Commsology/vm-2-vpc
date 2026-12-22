@@ -39,12 +39,15 @@ function choicesOf(flow: StepProps['flow']) {
     : { profile: flow.bmProfile, driver: flow.nicDriver ?? 'same-kernel', hours: flow.keepHours ?? '', reuse: flow.reuseServer ?? '', wipe: flow.confirmWipe ?? false };
 }
 
+/** How a drive is named on every page: drive 0 is the boot drive. */
+export const driveLabel = (drive: number, gb: number) => (drive === 0 ? `Boot drive (${gb} GB)` : `Drive ${drive} (${gb} GB)`);
+
 /** Every drive of a profile in the order a plan numbers them: 0 is the boot drive, then the secondary drives. */
 export function driveList(p: BareMetalProfile | undefined): { drive: number; gb: number; label: string }[] {
   if (!p) return [];
-  const out = [{ drive: 0, gb: p.boot.sizeGB, label: `Boot drive (${p.boot.sizeGB} GB)` }];
+  const out = [{ drive: 0, gb: p.boot.sizeGB, label: driveLabel(0, p.boot.sizeGB) }];
   for (const g of p.secondary) {
-    for (let i = 0; i < g.count; i++) out.push({ drive: out.length, gb: g.sizeGB, label: `Drive ${out.length} (${g.sizeGB} GB)` });
+    for (let i = 0; i < g.count; i++) out.push({ drive: out.length, gb: g.sizeGB, label: driveLabel(out.length, g.sizeGB) });
   }
   return out;
 }

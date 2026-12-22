@@ -6,6 +6,18 @@ import PageHeader from '../components/PageHeader';
 import { kindLabels } from '../sources';
 import { useDocumentTitle } from '../title';
 
+function Account({ s }: { s: SourceInfo }) {
+  if (s.kind !== 'classic') return <>Not applicable</>;
+  const a = s.account;
+  if (!a || a.id === undefined) return <>{a?.note ?? 'Not read'}</>;
+  return (
+    <>
+      {a.id}
+      {a.name && <span className="v2v-sub">{a.name}</span>}
+    </>
+  );
+}
+
 function Reach({ s }: { s: SourceInfo }) {
   if (s.reachable === undefined) return <Tag type="gray">Not checked</Tag>;
   if (s.reachable) return <Tag type="green">Reachable</Tag>;
@@ -46,7 +58,7 @@ export default function Sources() {
         <Table aria-label="Sources">
           <TableHead>
             <TableRow>
-              {['Name', 'Kind', 'Address', 'Certificate', 'Reachable', 'Default', 'State'].map((h) => (
+              {['Name', 'Kind', 'Address', 'Certificate', 'Reachable', 'Default', 'State', 'Account'].map((h) => (
                 <TableHeader key={h}>{h}</TableHeader>
               ))}
             </TableRow>
@@ -63,6 +75,9 @@ export default function Sources() {
                 </TableCell>
                 <TableCell>{s.default ? 'Yes' : 'No'}</TableCell>
                 <TableCell>{s.state}</TableCell>
+                <TableCell>
+                  <Account s={s} />
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>

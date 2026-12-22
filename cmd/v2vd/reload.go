@@ -5,9 +5,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // reloader applies a reload (SIGHUP, systemctl reload v2vd) to the sources in force, without a restart (spec 3.4a). It

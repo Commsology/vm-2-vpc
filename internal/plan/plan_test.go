@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 const subnetCIDR = "10.0.0.0/24"
@@ -205,11 +205,11 @@ func TestWarmLinuxWithoutToolsWarns(t *testing.T) {
 	if errs := p.Check(subnetCIDR); len(errs) != 0 {
 		t.Fatalf("Linux without Tools refused: %v", errs)
 	}
-	if got := warningCodes(p); len(got) != 2 || got[0] != "plan-warm-linux-without-tools" || got[1] != "plan-mac-changes" {
+	if got := warningCodes(p); len(got) != 3 || got[0] != "plan-warm-linux-without-tools" || got[1] != "plan-mac-changes" || got[2] != "plan-confirm-reach" {
 		t.Fatalf("warnings: %v", got)
 	}
 	p.Guest.ToolsRunning = true
-	if got := warningCodes(p); len(got) != 1 || got[0] != "plan-mac-changes" {
+	if got := warningCodes(p); len(got) != 2 || got[0] != "plan-mac-changes" || got[1] != "plan-confirm-reach" {
 		t.Fatalf("warned with Tools running: %v", got)
 	}
 }

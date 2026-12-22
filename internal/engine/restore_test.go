@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestnet"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vbr"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestnet"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vbr"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 var veeamStepNames = []string{"1-plan-check", "2-worker", "3-present", "4-volumes", "5-attach", "6-copy-convert", "7-detach", "8-release", "9-vsi", "10-confirm", "11-finish"}
@@ -627,5 +627,20 @@ func TestVeeamLinuxRewritesWithNoMACs(t *testing.T) {
 	// VBR reports no MAC addresses, so the one MAC the guest's settings name is the carried one
 	if !writes(w.wk.fixNet, guestnet.RenameRulePath) {
 		t.Errorf("no rewrite: %+v", w.wk.fixNet)
+	}
+}
+
+// A reader who names the guest family (issue #739) gets no weaker guest check: a guest on the disk that is not the
+// system of the plan's stock image stops the move at step 6, before StartConvert writes anything.
+func TestVeeamGuestNamedByTheReaderIsStillCheckedAgainstTheStockImage(t *testing.T) {
+	p := veeamPlan()
+	p.Guest.Family = "linux"
+	p.Target.StockImage = "ibm-windows-server-2022-full-standard-amd64-43"
+	w, e := newVeeamWorld(t, p)
+	w.vpc.imageOS = imgWinStock
+	w.wk.guest = worker.GuestOS{Distro: "ubuntu", Product: "Ubuntu 24.04", Major: 24}
+	rec, err := e.Move(context.Background(), p, Options{})
+	if help.CodeOf(err) != "guest-os-disk-mismatch" || rec.Outcome.FailedStep != "6-copy-convert" || w.count("StartConvert") != 0 {
+		t.Fatalf("err %v outcome %+v calls %v", err, rec.Outcome, w.calls)
 	}
 }

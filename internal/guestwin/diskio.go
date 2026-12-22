@@ -1,4 +1,4 @@
-// Package guestwin is the Windows side of the warm-move agent (spec docs/specs/2026-12-04-warm-agent.md, sections 4.2, 6
+// Package guestwin is the Windows side of the warm-move agent (the warm-agent spec, sections 4.2, 6
 // and 8). It tracks every write to a whole physical disk from the kernel's own disk write events (ETW, the agent's own
 // session writing to a file), installs the agent as a Windows service, and removes everything it made. The logic that
 // does not call Windows is here without a build tag so it is tested on any system; the calls into Windows sit behind

@@ -5,7 +5,7 @@ import (
 	"net/netip"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // Classic names the Classic server a classic-vsi or classic-bm plan moves, and shows what the Classic API reported about it
@@ -40,8 +40,10 @@ type Classic struct {
 	// an image template of every disk and exporting it to Object Storage (spec 5.5, way I). The plan chooses it, never the
 	// tool while it runs. Only a virtual server can be read by image.
 	ReadWay string `yaml:"readWay,omitempty" json:"readWay,omitempty"`
-	// KeepAddress is a request to keep the server's Classic address on the new server. Classic addresses cannot move to
-	// VPC, so a plan that sets it is refused; the field exists so that the refusal can say why.
+	// KeepAddress keeps the server's private address on the new server (issue #709): target.ip must be PrivateIP, the
+	// target subnet must hold it, and the server must be read by image, because a worker in a VPC that holds the address
+	// cannot reach the Classic server at it. A target.ip equal to PrivateIP keeps it too. The public address never moves:
+	// IBM owns it.
 	KeepAddress bool `yaml:"keepAddress,omitempty" json:"keepAddress,omitempty"`
 }
 
@@ -77,7 +79,7 @@ func (p Plan) checkClassic(subnetCIDR string) []error {
 	if p.VM.MoRef != "" {
 		errs = append(errs, help.Errorf("plan-classic-names-vm"))
 	}
-	if p.Backup != nil || p.OVA != nil || p.HyperV != nil || p.OCPV != nil {
+	if p.Backup != nil || p.OVA != nil || p.Image != nil || p.HyperV != nil || p.OCPV != nil || p.Machine != nil {
 		errs = append(errs, help.Errorf("plan-classic-names-other-source"))
 	}
 	if p.Classic == nil || p.Classic.ID <= 0 {
@@ -92,6 +94,9 @@ func (p Plan) checkClassic(subnetCIDR string) []error {
 		// an agent move reads the running server, not its rescue system
 	case p.Classic.ReadWay != "" && p.Classic.ReadWay != ReadWayRescue && p.Classic.ReadWay != ReadWayImage:
 		errs = append(errs, help.Errorf("classic-read-way-unknown", p.Classic.ReadWay))
+	case p.Classic.ReadsByImage() && p.Target.IsBareMetal():
+		// way I reads a Windows virtual server onto a virtual server; the bare metal step set reads from rescue only (D362)
+		errs = append(errs, help.Errorf("classic-bm-target-rescue-only", p.Classic.Hostname))
 	case p.Classic.ReadsByImage():
 		errs = append(errs, p.checkClassicImage()...)
 	default:
@@ -101,22 +106,29 @@ func (p Plan) checkClassic(subnetCIDR string) []error {
 		errs = append(errs, help.Errorf("classic-network-storage", p.Classic.storageText()))
 	}
 	errs = append(errs, p.checkClassicAddress(subnetCIDR)...)
+	return append(errs, p.checkBareMetalFirmware()...)
+}
+
+// checkBareMetalFirmware refuses a guest that boots by BIOS onto a bare metal server unless the plan has the tool convert it. A
+// Classic server boots by BIOS (spike S-503), and no bare metal server starts a BIOS guest unless the tool converts it.
+func (p Plan) checkBareMetalFirmware() []error {
 	if p.Target.IsBareMetal() && p.Guest.Firmware != "efi" && (p.Target.BareMetal == nil || p.Target.BareMetal.BiosToUEFIMode() == BiosRefuse) {
-		// a Classic server boots by BIOS (spike S-503), and no bare metal server starts a BIOS guest unless the tool converts it
-		errs = append(errs, help.Errorf("bm-no-efi-partition"))
+		return []error{help.Errorf("bm-no-efi-partition")}
 	}
-	return errs
+	return nil
 }
 
 // checkClassicRescue refuses a server whose disks cannot be read from Classic's rescue system, which is the only way a
 // plan reads them (spec 5.4). Only Linux is proved: rescue is refused for a Windows virtual server (finding S-503) and
-// not run for a Windows bare metal server.
+// tested for a Windows bare metal server (finding P-769): its rescue was not reliable in four lab tries and never answered on the private network, so it is refused.
 func (p Plan) checkClassicRescue() []error {
 	if !p.Guest.IsWindows() && p.Guest.OSSystem != "windows-server" {
 		return nil
 	}
-	offer := "a Windows bare metal server has no other way to be read, so it cannot move with this tool yet"
-	if p.SourceKind() == SourceClassicVSI {
+	offer := "four lab runs on 14 December 2026 showed that the rescue system of a Windows bare metal server never answered on its private address or management port, and answered on its public address (Windows remote management and remote desktop, no SSH) in only one of the four, so a cold move cannot read it the way it reads a Linux server; instead use the warm move with the in-guest agent: install the Windows agent on the running server, and it copies to a VPC virtual server through the Transit Gateway (the agent is tested on a Windows Classic virtual server, and not yet run on a bare metal server)"
+	if p.Target.IsBareMetal() {
+		offer = "a Windows server cannot move onto a VPC bare metal server with this tool, because the bare metal move reads from the rescue system only"
+	} else if p.SourceKind() == SourceClassicVSI {
 		offer = "set classic.readWay: image in the plan, which reads a Windows virtual server by capturing an image of its disks and exporting it to Object Storage (way I)"
 	}
 	return []error{help.Errorf("classic-rescue-not-proved", p.Classic.Hostname, offer)}
@@ -150,13 +162,23 @@ var classicBlocks = []netip.Prefix{
 	netip.MustParsePrefix("10.198.0.0/15"), netip.MustParsePrefix("10.254.0.0/16"),
 }
 
-// checkClassicAddress refuses a plan that asks to keep a Classic address, and a new server whose address is in
-// Classic's blocks. The new server's address is the plan's target.ip, or the subnet's range when the plan names none.
+// KeepsPrivateAddress says whether the plan keeps the Classic server's private address on the new server.
+func (p Plan) KeepsPrivateAddress() bool {
+	c := p.Classic
+	return c != nil && (c.KeepAddress || c.PrivateIP != "" && p.Target.IP == c.PrivateIP)
+}
+
+// checkClassicAddress refuses the public address, holds a plan that keeps the private address to what that needs, and
+// refuses a new address in Classic's blocks. The new server's address is the plan's target.ip, or the subnet's range when
+// the plan names none.
 func (p Plan) checkClassicAddress(subnetCIDR string) []error {
 	c := p.Classic
 	ip := p.Target.IP
-	if c.KeepAddress || (ip != "" && (ip == c.PrivateIP || ip == c.PublicIP)) {
-		return []error{help.Errorf("classic-address-cannot-move", c.PrivateIP, c.PublicIP)}
+	if ip != "" && ip == c.PublicIP {
+		return []error{help.Errorf("classic-public-address-cannot-move", c.PublicIP, c.PrivateIP)}
+	}
+	if p.KeepsPrivateAddress() {
+		return p.checkKeptPrivateAddress(subnetCIDR)
 	}
 	var where netip.Prefix
 	if addr, err := netip.ParseAddr(ip); err == nil {
@@ -172,6 +194,27 @@ func (p Plan) checkClassicAddress(subnetCIDR string) []error {
 		}
 	}
 	return nil
+}
+
+// checkKeptPrivateAddress holds a plan that keeps the private address to what that needs. Classic's blocks are not checked:
+// they matter only to a VPC connected to Classic, and the moves layer refuses a VPC with Classic access.
+func (p Plan) checkKeptPrivateAddress(subnetCIDR string) []error {
+	c := p.Classic
+	var errs []error
+	if p.Target.IP != c.PrivateIP {
+		errs = append(errs, help.Errorf("classic-keep-address-ip", c.PrivateIP, p.Target.IP))
+	}
+	switch {
+	case p.IsAgent():
+		errs = append(errs, help.Errorf("classic-keep-address-read-way", c.PrivateIP, "a warm move's agent sends the disks from it"))
+	case !c.ReadsByImage():
+		errs = append(errs, help.Errorf("classic-keep-address-read-way", c.PrivateIP, "the worker logs in to its rescue system there"))
+	}
+	addr, aerr := netip.ParseAddr(c.PrivateIP)
+	if pfx, err := netip.ParsePrefix(subnetCIDR); err == nil && aerr == nil && !pfx.Contains(addr) {
+		errs = append(errs, help.Errorf("classic-keep-address-not-in-subnet", c.PrivateIP, pfx))
+	}
+	return errs
 }
 
 // storageText lists the attached volumes for a message.
@@ -203,12 +246,17 @@ func (p Plan) classicWarnings() []help.Message {
 	if p.Classic == nil {
 		return nil
 	}
-	return append(append(p.classicCostWarnings(), windowsClassicNotes(p)...), p.agentLimitWarnings()...)
+	ws := append(append(p.classicCostWarnings(), windowsClassicNotes(p)...), p.agentLimitWarnings()...)
+	ws = append(ws, help.New("plan-classic-firmware-assumed", p.Classic.Hostname))
+	if p.KeepsPrivateAddress() {
+		ws = append(ws, help.New("note-classic-keep-address", p.Classic.PrivateIP, p.Classic.Hostname))
+	}
+	return ws
 }
 
 // windowsClassicNotes tell of what a Windows guest from Classic finds on VPC (D274, tested in the spike S-515): the
-// Administrator password of the new server is a new one, which only the RSA key given at creation can read, and the clock may
-// start hours ahead; and the confirm step reaches the new server on remote desktop or WinRM, so its security groups must allow it.
+// Administrator password of the new server may be the one VPC sets or the one Classic records, and which one works has
+// differed between lab runs (D444), and the clock may start hours ahead. (The confirm step's reach is the plan-confirm-reach warning of every plan.)
 func windowsClassicNotes(p Plan) []help.Message {
 	if !p.Guest.IsWindows() && p.Guest.OSSystem != "windows-server" {
 		return nil
@@ -217,14 +265,9 @@ func windowsClassicNotes(p Plan) []help.Message {
 	if key == "" {
 		key = "the key given for the new server"
 	}
-	groups := "the VPC's default security group"
-	if len(p.Target.SecurityGroups) > 0 {
-		groups = "the security group " + strings.Join(p.Target.SecurityGroups, " and ")
-	}
 	return []help.Message{
 		help.New("note-classic-windows-password", p.Classic.Hostname, key),
 		help.New("note-classic-windows-clock", p.Classic.Hostname),
-		help.New("note-classic-windows-reach", p.Classic.Hostname, groups),
 	}
 }
 

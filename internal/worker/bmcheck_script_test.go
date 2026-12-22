@@ -42,9 +42,15 @@ while IFS= read -r line; do
     if [ -n "$FAKE_FAIL_NET" ] && [ "${1}" = "@@x" ]; then echo "libguestfs: error: launch: appliance died, secret-free reason" >&2; exit 1; fi
     echo "$*" ;;
   part-get-parttype) cat "$FAKE/parttype" ;;
+  part-list) cat "$FAKE/partlist" ;;
   list-partitions) for n in $(cat "$FAKE/parts"); do echo "/dev/sda$n"; done ;;
   part-get-gpt-type) if [ "$(cat "$FAKE/parttype")" = gpt ] && [ -f "$FAKE/gpt-$2" ]; then cat "$FAKE/gpt-$2"; else fail; fi ;;
   part-get-mbr-id) if [ -f "$FAKE/mbr-$2" ]; then cat "$FAKE/mbr-$2"; else fail; fi ;;
+  part-get-gpt-guid) if [ -f "$FAKE/guid-$2" ]; then cat "$FAKE/guid-$2"; else fail; fi ;;
+  part-get-name) if [ -f "$FAKE/pname-$2" ]; then cat "$FAKE/pname-$2"; else fail; fi ;;
+  vfs-type) if [ -f "$FAKE/vfs-${1#/dev/sda}" ]; then cat "$FAKE/vfs-${1#/dev/sda}"; else fail; fi ;;
+  vfs-uuid) if [ -f "$FAKE/uuid-${1#/dev/sda}" ]; then cat "$FAKE/uuid-${1#/dev/sda}"; else fail; fi ;;
+  vfs-label) if [ -f "$FAKE/label-${1#/dev/sda}" ]; then cat "$FAKE/label-${1#/dev/sda}"; else fail; fi ;;
   exists) if [ -e "$base$1" ]; then echo true; else echo false; fi ;;
   glob-expand) set +f; for g in $base$1; do [ -e "$g" ] && echo "${g#"$base"}"; done; set -f; true ;;
   ls) if [ -d "$base$1" ]; then ls -1 "$base$1"; else fail; fi ;;
@@ -118,6 +124,7 @@ func newBMFixture(t *testing.T, parttype string, esp map[string]string, files ma
 	if parttype == "msdos" {
 		write(filepath.Join(fx, "mbr-1"), "131\n")
 	}
+	write(filepath.Join(fx, "partlist"), "[0] = {\n  part_num: 1\n  part_start: 1048576\n  part_end: 2097151\n  part_size: 1048576\n}\n[1] = {\n  part_num: 2\n  part_start: 2097152\n  part_end: 4194303\n  part_size: 2097152\n}\n")
 	for p, s := range esp {
 		write(filepath.Join(fx, "esp", p), s)
 	}
@@ -376,6 +383,19 @@ func TestBMCheckReadsAptOnlyWhenPackagesAreNeeded(t *testing.T) {
 	}
 }
 
+// A BIOS guest that is converted needs the guest's package sources for GRUB and shim even when its kernel has ionic, so
+// the script reads them when it is told to (ALWAYS_ASK), as BareMetalCheck's AlwaysAsk says (#512 lab run, Ubuntu 24.04).
+func TestBMCheckReadsAptOfAGuestWithIonicWhenTheConversionNeedsPackages(t *testing.T) {
+	t.Parallel()
+	files := aptFiles()
+	files["lib/modules/6.8.0-139-generic/modules.dep"] += "kernel/drivers/net/ethernet/pensando/ionic/ionic.ko.zst:\n"
+	f := newBMFixture(t, "gpt", goodESP, files)
+	out := f.run(t, "PKGS=grub-efi-amd64", "ALWAYS_ASK=1")
+	if got := decodeAptLine(t, out, "apt-etc"); string(got["sources.list"]) != "deb http://archive.ubuntu.com/ubuntu noble main\n" {
+		t.Errorf("apt-etc: %v", got)
+	}
+}
+
 // probeStubs puts the fakes the driver fetch tests use in front of the fixture's tools: apt-get, curl (FAKE_MIRROR_UP says
 // IBM's mirror answers) and the given timeout.
 func probeStubs(f *bmFixture, timeout string) {
@@ -548,6 +568,25 @@ func TestBMCheckFailsWhenGuestfishCannotReadTheModuleLists(t *testing.T) {
 	}
 }
 
+// A failed read must leave what the next look at it needs (#754): the worker's own state, not only the last lines of
+// guestfish's complaint.
+func TestBMCheckFailureReportsTheWorkersState(t *testing.T) {
+	t.Parallel()
+	f := newBMFixture(t, "gpt", goodESP, ubuntuFiles())
+	script, _ := scripts.ReadFile("scripts/bm-check.sh")
+	cmd := exec.Command("sh", "-c", string(script))
+	cmd.Env = append(append(f.env, "DEVS="+f.device), "FAKE_FAIL_MODULES=1")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("the check passed:\n%s", out)
+	}
+	for _, want := range []string{"bm-check: worker state:", "parted=", "libguestfs-tools=", "supermin=", "appliance="} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+}
+
 // Every path the probe looks at is one bm-check.sh puts in the skeleton.
 func TestBMCheckSkeletonCoversEveryPathTheProbeTests(t *testing.T) {
 	t.Parallel()
@@ -563,5 +602,208 @@ func TestBMCheckSkeletonCoversEveryPathTheProbeTests(t *testing.T) {
 		if !strings.Contains(string(check), strings.TrimSuffix(m[1], "/*.network")) {
 			t.Errorf("bm-check.sh does not look for %s", m[1])
 		}
+	}
+}
+
+func TestBMCheckReadsTheTableTheFirstPartitionAndPARTUUID(t *testing.T) {
+	t.Parallel()
+	facts, err := ParseBareMetalFacts(newBMFixture(t, "msdos", nil, ubuntuFiles()).run(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts.Table != "msdos" || facts.FirstStart != 1048576 || facts.PartUUID {
+		t.Errorf("msdos: %+v", facts)
+	}
+	facts, err = ParseBareMetalFacts(newBMFixture(t, "gpt", goodESP, ubuntuFiles()).run(t))
+	if err != nil || facts.Table != "gpt" {
+		t.Errorf("gpt: %+v %v", facts, err)
+	}
+	files := ubuntuFiles()
+	files["etc/fstab"] += "PARTUUID=0a1b2c3d-01 /data ext4 defaults 0 2\n"
+	facts, _ = ParseBareMetalFacts(newBMFixture(t, "msdos", nil, files).run(t))
+	if !facts.PartUUID {
+		t.Error("a PARTUUID in the file system table was not seen")
+	}
+	files = ubuntuFiles()
+	files["boot/grub/grub.cfg"] = "menuentry 'x' {\n  linux /boot/vmlinuz-6.8.0-139-generic root=PARTUUID=0a1b2c3d-01 ro\n}\n"
+	facts, _ = ParseBareMetalFacts(newBMFixture(t, "msdos", nil, files).run(t))
+	if !facts.PartUUID {
+		t.Error("a PARTUUID in grub.cfg was not seen")
+	}
+}
+
+// swappedTypes makes the guest of #513: the vfat partition mounted at /boot/efi (partition 1) has the BIOS boot type, and
+// the ext2 /boot (partition 2) has the EFI system partition type.
+func swappedTypes(t *testing.T, esp map[string]string, fstab string) *bmFixture {
+	t.Helper()
+	files := ubuntuFiles()
+	files["etc/fstab"] = fstab
+	f := newBMFixture(t, "gpt", esp, files)
+	fx := filepath.Join(f.dir, "fx")
+	for n, c := range map[string]string{"vfs-1": "vfat", "vfs-2": "ext2", "vfs-3": "ext4", "uuid-1": "1234-abcd", "label-1": "EFISYS", "uuid-2": "aaaa-bbbb", "guid-1": "0A1B2C3D-0000-4000-8000-00000000AAAA", "pname-1": "efi-part", "guid-2": "0A1B2C3D-0000-4000-8000-00000000BBBB"} {
+		if err := os.WriteFile(filepath.Join(fx, n), []byte(c+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.env = append(f.env, "FAKE_ESP_DEV=/dev/sda1")
+	return f
+}
+
+// A guest whose partition types are swapped is still found to have an EFI system partition: it is the vfat partition the
+// file system table mounts at /boot/efi, whatever its type says, and the check says its type is wrong.
+func TestBMCheckFindsTheESPOfAGuestWhoseTypesAreSwapped(t *testing.T) {
+	t.Parallel()
+	for name, fstab := range map[string]string{
+		"by UUID":                   "UUID=aaaa-bbbb /boot ext2 defaults 0 2\nUUID=1234-ABCD /boot/efi vfat umask=0077 0 1\n",
+		"by label":                  "LABEL=EFISYS /boot/efi vfat umask=0077 0 1\n",
+		"by device":                 "/dev/sda1 /boot/efi vfat umask=0077 0 1\n",
+		"by PARTUUID":               "PARTUUID=0a1b2c3d-0000-4000-8000-00000000aaaa /boot/efi vfat umask=0077 0 1\n",
+		"by PARTLABEL":              "PARTLABEL=efi-part /boot/efi vfat umask=0077 0 1\n",
+		"by /dev/disk/by-uuid":      "/dev/disk/by-uuid/1234-ABCD /boot/efi vfat umask=0077 0 1\n",
+		"by /dev/disk/by-label":     "/dev/disk/by-label/EFISYS /boot/efi vfat umask=0077 0 1\n",
+		"by /dev/disk/by-partuuid":  "/dev/disk/by-partuuid/0a1b2c3d-0000-4000-8000-00000000aaaa /boot/efi vfat umask=0077 0 1\n",
+		"by /dev/disk/by-partlabel": "/dev/disk/by-partlabel/efi-part /boot/efi vfat umask=0077 0 1\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			out := swappedTypes(t, goodESP, fstab).run(t)
+			facts, err := ParseBareMetalFacts(out)
+			if err != nil || facts.EFI != "fallback" || !facts.ESPTypeWrong {
+				t.Errorf("%+v %v\n%s", facts, err, out)
+			}
+		})
+	}
+}
+
+// Nothing about a partition beyond its filesystem type, UUID and label is used, and a partition is taken as the EFI one
+// only when the guest mounts it at /boot/efi as vfat and it holds a loader.
+func TestBMCheckDoesNotTakeAnotherPartitionForTheESP(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		esp   map[string]string
+		fstab string
+		fix   func(fx string)
+	}{
+		"fstab names another partition": {goodESP, "UUID=aaaa-bbbb /boot/efi vfat umask=0077 0 1\n", nil},
+		"no /boot/efi line":             {goodESP, "UUID=aaaa-bbbb /boot ext2 defaults 0 2\n", nil},
+		"a commented /boot/efi line":    {goodESP, "# UUID=1234-ABCD /boot/efi vfat umask=0077 0 1\n", nil},
+		"holds no loader":               {map[string]string{"EFI/Microsoft/Boot/bootmgfw.efi": "x"}, "UUID=1234-ABCD /boot/efi vfat umask=0077 0 1\n", nil},
+		"is not vfat": {goodESP, "UUID=1234-ABCD /boot/efi vfat umask=0077 0 1\n", func(fx string) {
+			os.WriteFile(filepath.Join(fx, "vfs-1"), []byte("ext4\n"), 0o644)
+		}},
+		"uuid only a prefix of the line": {goodESP, "UUID=1234-ABCD-EXTRA /boot/efi vfat umask=0077 0 1\n", nil},
+		"by-uuid of another partition":   {goodESP, "/dev/disk/by-uuid/aaaa-bbbb /boot/efi vfat umask=0077 0 1\n", nil},
+		"by-uuid only a prefix":          {goodESP, "/dev/disk/by-uuid/1234-ABCD-EXTRA /boot/efi vfat umask=0077 0 1\n", nil},
+		"by-uuid with a path walk":       {goodESP, "/dev/disk/by-uuid/../../sda1 /boot/efi vfat umask=0077 0 1\n", nil},
+		"by-label in another case":       {goodESP, "/dev/disk/by-label/efisys /boot/efi vfat umask=0077 0 1\n", nil},
+		"by-partuuid of another one":     {goodESP, "/dev/disk/by-partuuid/0a1b2c3d-0000-4000-8000-00000000bbbb /boot/efi vfat umask=0077 0 1\n", nil},
+		"by-partlabel of the fs label":   {goodESP, "/dev/disk/by-partlabel/EFISYS /boot/efi vfat umask=0077 0 1\n", nil},
+		"by-label of the partition name": {goodESP, "/dev/disk/by-label/efi-part /boot/efi vfat umask=0077 0 1\n", nil},
+		"a forged marker in a name": {goodESP, "UUID=ffff-ffff /boot/efi vfat umask=0077 0 1\n", func(fx string) {
+			os.WriteFile(filepath.Join(fx, "pname-1"), []byte("x\n@@uuid\nffff-ffff\n@@label\nffff\n"), 0o644)
+			os.WriteFile(filepath.Join(fx, "label-1"), []byte("x\n@@uuid\nffff-ffff\n"), 0o644)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := swappedTypes(t, c.esp, c.fstab)
+			if c.fix != nil {
+				c.fix(filepath.Join(f.dir, "fx"))
+			}
+			facts, err := ParseBareMetalFacts(f.run(t))
+			if err != nil || facts.EFI != "none" || facts.ESPTypeWrong {
+				t.Errorf("%+v %v", facts, err)
+			}
+		})
+	}
+}
+
+// A guest with the right types is read as before: its EFI partition is the typed one, and its type is not called wrong.
+func TestBMCheckDoesNotCallARightTypeWrong(t *testing.T) {
+	t.Parallel()
+	facts, err := ParseBareMetalFacts(newBMFixture(t, "gpt", goodESP, ubuntuFiles()).run(t))
+	if err != nil || facts.EFI != "fallback" || facts.ESPTypeWrong {
+		t.Errorf("%+v %v", facts, err)
+	}
+}
+
+// The values read from the guest's partitions are compared and never run: a label or UUID made of shell syntax names no
+// partition, and nothing is written.
+func TestBMCheckIgnoresShellSyntaxInAPartitionsLabel(t *testing.T) {
+	t.Parallel()
+	f := swappedTypes(t, goodESP, "LABEL=$(touch /tmp/pwned-860) /boot/efi vfat umask=0077 0 1\n")
+	fx := filepath.Join(f.dir, "fx")
+	os.WriteFile(filepath.Join(fx, "label-1"), []byte("$(touch /tmp/pwned-860)\n"), 0o644)
+	os.WriteFile(filepath.Join(fx, "uuid-1"), []byte("`touch /tmp/pwned-860`; echo efi fallback\n"), 0o644)
+	out := f.run(t)
+	if _, err := os.Stat("/tmp/pwned-860"); err == nil {
+		os.Remove("/tmp/pwned-860")
+		t.Fatal("a value from the guest was run")
+	}
+	if strings.Count(out, "efi ") != 1 {
+		t.Errorf("a value from the guest forged a fact:\n%s", out)
+	}
+}
+
+// The layout of a boot disk is read for the second-generation check of a Classic move (#924). A disk is UEFI only when its
+// EFI system partition holds a loader and it has no BIOS boot partition. The EFI system partition is found as for a bare
+// metal server, so a guest whose types are swapped (#513) reads the same as one with the right types.
+func layoutOnly(t *testing.T, f *bmFixture) BareMetalFacts {
+	t.Helper()
+	out := f.run(t, "LAYOUT_ONLY=1")
+	if strings.Contains(out, "kernel ") {
+		t.Errorf("the layout read went on to the kernels:\n%s", out)
+	}
+	facts, err := ParseBareMetalFacts(out)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return facts
+}
+
+func TestBMCheckLayoutOfAGuestWhoseTypesAreSwappedIsUEFIOnly(t *testing.T) {
+	t.Parallel()
+	for name, fstab := range map[string]string{
+		"by UUID":                  "UUID=aaaa-bbbb /boot ext2 defaults 0 2\nUUID=1234-ABCD /boot/efi vfat umask=0077 0 1\n",
+		"by device":                "/dev/sda1 /boot/efi vfat umask=0077 0 1\n",
+		"by /dev/disk/by-partuuid": "/dev/disk/by-partuuid/0a1b2c3d-0000-4000-8000-00000000aaaa /boot/efi vfat umask=0077 0 1\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			facts := layoutOnly(t, swappedTypes(t, goodESP, fstab))
+			if facts.Table != "gpt" || facts.EFI == "none" || facts.BIOSBoot {
+				t.Errorf("%+v", facts)
+			}
+		})
+	}
+}
+
+func TestBMCheckLayoutWithRightTypesAndNoBIOSBootPartitionIsUEFIOnly(t *testing.T) {
+	t.Parallel()
+	f := newBMFixture(t, "gpt", goodESP, ubuntuFiles())
+	fx := filepath.Join(f.dir, "fx")
+	if err := os.WriteFile(filepath.Join(fx, "gpt-1"), []byte("0FC63DAF-8483-4772-8E79-3D69D8477DE4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	facts := layoutOnly(t, f)
+	if facts.Table != "gpt" || facts.EFI == "none" || facts.BIOSBoot {
+		t.Errorf("%+v", facts)
+	}
+}
+
+func TestBMCheckLayoutWithABIOSBootAndAnEFIPartitionIsAHybrid(t *testing.T) {
+	t.Parallel()
+	facts := layoutOnly(t, newBMFixture(t, "gpt", goodESP, ubuntuFiles()))
+	if !facts.BIOSBoot || facts.EFI == "none" {
+		t.Errorf("%+v", facts)
+	}
+}
+
+// With no /boot/efi line the swapped partition is not found, so the guest is not called UEFI only: the check does not guess.
+func TestBMCheckLayoutWithNoFstabLineForTheESPIsNotUEFIOnly(t *testing.T) {
+	t.Parallel()
+	facts := layoutOnly(t, swappedTypes(t, goodESP, "UUID=aaaa-bbbb /boot ext2 defaults 0 2\n"))
+	if facts.EFI != "none" {
+		t.Errorf("%+v", facts)
 	}
 }

@@ -49,6 +49,8 @@ export interface SourceInfo {
   reachable?: boolean;
   checkedAt?: string;
   problem?: string;
+  /** For a Classic source: the IBM Cloud account its key reads. */
+  account?: ClassicAccount;
 }
 
 export interface Settings {
@@ -72,6 +74,38 @@ export interface Settings {
   /** V2V_DEFAULT_TAGS: what the plan form's Tags field starts with; empty or missing means none. */
   defaultTags?: string[];
   version: string;
+}
+
+/** One line of the account's server list: enough to choose a server by. A bare metal server has no power state (empty). */
+export interface ClassicServerLine {
+  id: number;
+  /** The full name, with the domain. */
+  hostname: string;
+  datacenter: string;
+  os: string;
+  cores: number;
+  memoryMB: number;
+  disks: number;
+  diskBytes: number;
+  powerState: 'on' | 'off' | 'other' | '';
+  privateIP: string;
+  publicIP: string;
+}
+
+/** The servers of a Classic account, up to `limit`; `more` says the account has more than that. */
+export interface ClassicServerList {
+  servers: ClassicServerLine[];
+  limit: number;
+  more: boolean;
+  /** The IBM Cloud account the source reads. */
+  account: ClassicAccount;
+}
+
+/** The IBM Cloud account a Classic source reads: its number and company name, or a note saying why they could not be read. */
+export interface ClassicAccount {
+  id?: number;
+  name?: string;
+  note?: string;
 }
 
 /** One Classic server as the Classic API describes it, and the way a plan would read its disks. It holds no key and no password. */
@@ -247,6 +281,13 @@ export interface ProposeRequest {
   allowTurnOff?: boolean;
   /** The https link of the OVA file, with its query string; sent once, when the plan is proposed. */
   ova?: string;
+  /** With source image, the https link of the disk image file, with its query string; sent once, when the plan is proposed. */
+  image?: string;
+  /** With source libvirt or proxmox: user@host of the host v2vd reads the guest from (which vm names), or the text its commands print. */
+  kvmHost?: string;
+  kvmConfig?: string;
+  /** With source image, qcow2, vmdk, vhd, vhdx or raw; read from the file when empty, except raw. */
+  imageFormat?: string;
   /** The SHA-256 of the OVA file; the worker checks the download against it. */
   sha256?: string;
   subnet?: string;
@@ -273,6 +314,8 @@ export interface ProposeRequest {
   securityGroups?: string[];
   /** The worker's own security groups, instead of securityGroups. */
   workerSecurityGroups?: string[];
+  /** The subnet the worker goes in, in the zone of the target subnet; it beats V2V_WORKER_SUBNET of v2vd. */
+  workerSubnet?: string;
   /** The name of a saved mapping that fills the subnet, volume profiles, resource group and tags the request leaves out. */
   mapping?: string;
   /** Allows licence keep on IBM's stock image of the guest's operating system. */
@@ -399,6 +442,9 @@ export interface PlanOVA {
   sha256?: string;
   totalFileBytes?: number;
   largestDiskBytes?: number;
+  /** A disk image's format and the size of its disk; an OVA has neither. */
+  format?: string;
+  virtualBytes?: number;
   [key: string]: unknown;
 }
 
@@ -431,6 +477,8 @@ export interface Plan {
   backup?: PlanBackup;
   /** The OVA file of an OVA plan. v2vd shows its link without the query string. */
   ova?: PlanOVA;
+  /** The disk image file of an image plan. v2vd shows its link without the query string. */
+  image?: PlanOVA;
   /** The Hyper-V VM of a Hyper-V plan, and what v2vd may do to stop it. */
   hyperv?: PlanHyperV;
   /** The OpenShift Virtualization VM of an OCPV plan, and whether v2vd may stop it. */
@@ -768,6 +816,8 @@ export const api = {
   hypervVMs: (source?: string) => json<HyperVVM[]>('GET', '/hyperv/vms' + qs({ source })),
   /** Finds one Classic server by its id or host name; `kind` is virtual-servers or bare-metal-servers. */
   classicServer: (kind: 'virtual-servers' | 'bare-metal-servers', ref: string, source?: string) => json<ClassicServer>('GET', `/classic/${kind}` + qs({ ref, source })),
+  /** Lists the account's servers of one kind, up to the limit v2vd answers with. */
+  classicServers: (kind: 'virtual-servers' | 'bare-metal-servers', source?: string) => json<ClassicServerList>('GET', `/classic/${kind}/list` + qs({ source })),
   ocpvVMs: (namespace: string, source?: string) => json<OCPVVM[]>('GET', '/ocpv/vms' + qs({ namespace, source })),
   /** `source` names the vCenter; left out, v2vd reads the default one. */
   vsphereVMs: (folder?: string, source?: string) => json<VSphereVM[]>('GET', '/vsphere/vms' + qs({ folder, source })),
@@ -781,7 +831,8 @@ export const api = {
   /** Needs the VPC's name as well as the region. */
   securityGroups: (region: string, vpc: string) => json<SecurityGroup[]>('GET', '/vpc/security-groups' + qs({ region, vpc })),
   keys: (region: string) => json<SSHKey[]>('GET', '/vpc/keys' + qs({ region })),
-  images: (region: string) => json<Image[]>('GET', '/vpc/images' + qs({ region })),
+  /** With guest, only the stock images a move of that guest family could use, one for each operating system and version. */
+  images: (region: string, guest?: string) => json<Image[]>('GET', '/vpc/images' + qs({ region, guest })),
   /** Answers 201 with the saved plan. A plan that would be refused is a 422 `ApiError` whose `refusals` lists every reason. */
   proposePlan: (req: ProposeRequest) => json<SavedPlan>('POST', '/plans', req),
   /** The plan goes to v2vd as it is: the page never rebuilds one from its own types. */
@@ -820,6 +871,16 @@ export const api = {
     const res = await send('GET', '/moves/export?' + p.toString());
     const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'v2v-moves.tar.gz';
     return { filename: name, blob: await res.blob() };
+  },
+  /**
+   * The move's per-move agent file, for a machine the tool cannot push to, and the one command that installs it. The
+   * file holds the move's own credentials: it is asked for on the move's path only, with the page's session, and its
+   * bytes go to the saved file and nowhere else.
+   */
+  agentFile: async (moveId: string) => {
+    const res = await send('GET', `/moves/${id(moveId)}/agent`);
+    const filename = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'v2v-guest';
+    return { filename, install: res.headers.get('X-Install-Command') ?? '', blob: await res.blob() };
   },
   /** Checks a batch as a whole; nothing starts. A refused batch is a 422 `ApiError` whose `refusals` lists every reason, each naming its entry. */
   checkBatch: (req: BatchRequest) => json<BatchCheck>('POST', '/batches/check', req),

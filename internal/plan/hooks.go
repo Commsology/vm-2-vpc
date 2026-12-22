@@ -1,8 +1,8 @@
 package plan
 
 import (
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/hook"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/hook"
 )
 
 // Hooks names the installed hooks (files in the hooks folder) a move runs at four points. A point left out runs

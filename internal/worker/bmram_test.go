@@ -58,6 +58,7 @@ func newBMRamFixture(t *testing.T, bad ...string) *bmRamFixture {
 	logging("umount", "")
 	logging("fakekill", "")
 	logging("blockdev", "")
+	logging("udevadm", "")
 	logging("sleep", "exec /bin/sleep 0.1\n") // the stub pauses briefly so the detached part can finish
 	// setsid and nohup run their command at once, so the detached part has finished when the script looks.
 	logging("setsid", "exec \"$@\"\n")
@@ -427,5 +428,48 @@ func TestBMRamStartFailsWhenPivotRootFails(t *testing.T) {
 	}
 	if f.count(t, "systemctl restart") != 0 {
 		t.Errorf("services were restarted after a failed pivot")
+	}
+}
+
+// The reread can fail for a moment after the old root is gone (udev still probing the drive); it is tried again before
+// the release gives up (#756).
+func TestBMRamReleaseRereadsThePartitionTableAgainWhenTheDriveIsHeldForAMoment(t *testing.T) {
+	t.Parallel()
+	f := newBMRamFixture(t)
+	f.started(t)
+	counter := filepath.Join(f.dir, "reread-count")
+	stub := "#!/bin/sh\necho \"blockdev $*\" >>\"$CALLS\"\nn=$(cat " + counter + " 2>/dev/null || echo 0)\nn=$((n+1))\necho $n >" + counter +
+		"\n[ $n -ge 3 ] || { echo 'blockdev: ioctl error on BLKRRPART: Device or resource busy' >&2; exit 1; }\n"
+	if err := writeStub(filepath.Join(f.dir, "bin", "blockdev"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.run(t, "release")
+	if err != nil {
+		t.Fatalf("release failed: %v\n%s", err, out)
+	}
+	if n := f.count(t, "blockdev --rereadpt /dev/nvme0n1"); n != 3 {
+		t.Errorf("want 3 rereads, got %d: %v", n, f.called(t))
+	}
+	if f.count(t, "udevadm settle") < 1 {
+		t.Errorf("udev was not given time to finish before the reread: %v", f.called(t))
+	}
+}
+
+// When the drive stays held, the failure says what holds it: the next look at a held drive must not need a lab run (#756).
+func TestBMRamReleaseSaysWhatHoldsTheDriveWhenItStaysHeld(t *testing.T) {
+	t.Parallel()
+	f := newBMRamFixture(t, "blockdev")
+	f.started(t)
+	// A process with the drive open, and a partition with a holder.
+	d := filepath.Join(f.proc, "77", "fd")
+	os.MkdirAll(d, 0o755)
+	os.Symlink("/dev/nvme0n1p3", filepath.Join(d, "5"))
+	os.WriteFile(filepath.Join(f.proc, "77", "comm"), []byte("udevd\n"), 0o644)
+	out, err := f.run(t, "release")
+	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 3 {
+		t.Fatalf("want exit status 3, got %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "bm-ram: held by:") || !strings.Contains(out, "pid 77 (udevd)") {
+		t.Errorf("the output does not name the process that holds the drive:\n%s", out)
 	}
 }

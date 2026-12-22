@@ -600,3 +600,331 @@ func TestBMAttachGivesQemuNbdAShortReconnectDelay(t *testing.T) {
 		}
 	}
 }
+
+// With UEFI_CONVERT an MBR boot disk becomes GPT in place before the backup table is moved (D359); without it the
+// refusal above stands, and a GPT disk is left as it is.
+func TestBMWriteHeadConvertsAnMBRDiskToGPTWhenAsked(t *testing.T) {
+	t.Parallel()
+	f := newBMDrivesFixture(t)
+	f.attached(t)
+	f.mustRun(t, "bm-head.sh", "PTTYPE=dos", "UEFI_CONVERT=1")
+	g, e := f.index("sgdisk -g "+f.dev+"/bmd0"), f.index("sgdisk -e "+f.dev+"/bmd0")
+	if g < 0 || e < g {
+		t.Fatalf("order sgdisk -g %d, sgdisk -e %d: %v", g, e, f.called())
+	}
+	f.mustRun(t, "bm-head.sh", "PTTYPE=gpt", "UEFI_CONVERT=1")
+	if f.count("sgdisk -g") != 1 {
+		t.Fatalf("a GPT disk was converted again: %v", f.called())
+	}
+	if out, err := f.run(t, "bm-head.sh", "PTTYPE=mac", "UEFI_CONVERT=1"); err == nil || !strings.Contains(out, "found 'mac'") {
+		t.Fatalf("a table that is neither MBR nor GPT was converted: %v %q", err, out)
+	}
+}
+
+const fakeSfdisk = `#!/bin/bash
+echo "sfdisk $*" >>"$CALLS"
+cat "$STATE/sfdisk.json"
+`
+
+func uefiFixture(t *testing.T, table string) *bmDrivesFixture {
+	t.Helper()
+	f := newBMDrivesFixture(t)
+	f.attached(t)
+	bin := filepath.Join(f.dir, "bin")
+	for name, body := range map[string]string{
+		"sfdisk":    fakeSfdisk,
+		"mkfs.vfat": "#!/bin/bash\necho \"mkfs.vfat $*\" >>\"$CALLS\"\n",
+		"losetup":   "#!/bin/bash\necho \"losetup $*\" >>\"$CALLS\"\ncase $1 in -j) ;; -f|--find) echo /dev/loop9 ;; esac\n",
+		"blockdev":  "#!/bin/bash\ncase $1 in --getss) echo 512 ;; esac\n",
+		"blkid":     "#!/bin/bash\ncase \"$*\" in *UUID*) echo ABCD-1234 ;; *TYPE*) echo ext4 ;; esac\n",
+		"umount":    "#!/bin/bash\necho \"umount $*\" >>\"$CALLS\"\ngrep -q /boot/efi \"$1/etc/fstab\" 2>/dev/null && cp \"$1/etc/fstab\" \"$STATE/fstab-after\"\nrm -rf \"$1\"/*\n",
+		"mount":     "#!/bin/bash\necho \"mount $*\" >>\"$CALLS\"\nif [ -e \"$STATE/etc-is-link\" ]; then ln -s \"$STATE/hostetc\" \"${@: -1}/etc\"; exit 0; fi\nmkdir -p \"${@: -1}/etc\"\ncp \"$STATE/fstab-before\" \"${@: -1}/etc/fstab\"\n",
+	} {
+		if err := writeStub(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(f.state, "sfdisk.json"), []byte(table), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.state, "fstab-before"), []byte("UUID=1111 / ext4 defaults 0 1\nUUID=2222 /boot ext3 defaults 0 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+const sfdiskGuest = `{"partitiontable": {"label": "gpt", "unit": "sectors", "firstlba": 34, "lastlba": 937703054, "sectorsize": 512, "partitions": [
+{"node": "bmd0p1", "start": 2048, "size": 41940992, "type": "0FC63DAF-8483-4772-8E79-3D69D8477DE4"}
+]}}`
+
+const sfdiskWithESP = `{"partitiontable": {"label": "gpt", "unit": "sectors", "firstlba": 34, "lastlba": 937703054, "sectorsize": 512, "partitions": [
+{"node": "bmd0p1", "start": 2048, "size": 41940992, "type": "0FC63DAF-8483-4772-8E79-3D69D8477DE4"},
+{"node": "bmd0p2", "start": 41943040, "size": 1048576, "type": "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"}
+]}}`
+
+// The EFI system partition goes right after the last partition, aligned to 1 MiB, and is formatted (D357, D359).
+func TestBMUEFIAddsAnEFIPartitionAfterTheLastOne(t *testing.T) {
+	t.Parallel()
+	f := uefiFixture(t, sfdiskGuest)
+	out := f.mustRun(t, "bm-uefi.sh")
+	if !strings.Contains(out, "esp created") {
+		t.Fatalf("output %q", out)
+	}
+	// the last partition ends at sector 41943039, so the new one starts at 41943040, which is aligned, and is 512 MiB
+	if f.count("sgdisk -n 0:41943040:+1048576 -t 0:EF00 -c 0:EFI "+f.dev+"/bmd0") != 1 {
+		t.Fatalf("calls: %v", f.called())
+	}
+	if f.count("losetup -f --show -o 21474836480 --sizelimit 536870912 "+f.dev+"/bmd0") != 2 || f.count("mkfs.vfat -F 32 -n EFI /dev/loop9") != 1 {
+		t.Fatalf("the partition was not formatted: %v", f.called())
+	}
+	if f.index("mkfs.vfat") < f.index("sgdisk -n") || f.count("losetup -d /dev/loop9") != 4 {
+		t.Fatalf("order or clean-up: %v", f.called())
+	}
+}
+
+// sfdiskGuestUtilLinux239 is what sfdisk --json of util-linux 2.39.3 (the worker image's) prints: one field of a
+// partition per line. The two-partition table is the Ubuntu 22.04 cloud image's, with its EFI partition removed.
+const sfdiskGuestUtilLinux239 = `{
+   "partitiontable": {
+      "label": "gpt",
+      "id": "C47D47E1-91E0-45C3-BA7C-2E7873D7E5DE",
+      "device": "/dev/bmd0",
+      "unit": "sectors",
+      "firstlba": 34,
+      "lastlba": 937703054,
+      "sectorsize": 512,
+      "partitions": [
+         {
+            "node": "/dev/bmd0p14",
+            "start": 2048,
+            "size": 8192,
+            "type": "21686148-6449-6E6F-744E-656564454649",
+            "uuid": "17777DF5-9CA5-461C-98E3-CC4ADD59D210"
+         },{
+            "node": "/dev/bmd0p1",
+            "start": 227328,
+            "size": 62687199,
+            "type": "0FC63DAF-8483-4772-8E79-3D69D8477DE4",
+            "uuid": "DCA22B35-D761-4DDB-9DCB-922B1FB1307E"
+         }
+      ]
+   }
+}`
+
+// The partition fields of util-linux 2.39's sfdisk are on separate lines, and the step must still find where the last
+// partition ends (#508 lab run: "the boot drive's partition table could not be read").
+func TestBMUEFIReadsTheMultiLineTableOfUtilLinux239(t *testing.T) {
+	t.Parallel()
+	f := uefiFixture(t, sfdiskGuestUtilLinux239)
+	out := f.mustRun(t, "bm-uefi.sh")
+	if !strings.Contains(out, "esp created 62914560") {
+		t.Fatalf("output %q", out)
+	}
+	if f.count("sgdisk -n 0:62914560:+1048576 -t 0:EF00 -c 0:EFI "+f.dev+"/bmd0") != 1 {
+		t.Fatalf("calls: %v", f.called())
+	}
+}
+
+func TestBMUEFIIsRepeatableAndLeavesAnExistingEFIPartition(t *testing.T) {
+	t.Parallel()
+	f := uefiFixture(t, sfdiskWithESP)
+	out := f.mustRun(t, "bm-uefi.sh")
+	if !strings.Contains(out, "esp present") || f.count("sgdisk -n") != 0 || f.count("mkfs.vfat") != 0 {
+		t.Fatalf("output %q, calls %v", out, f.called())
+	}
+}
+
+func TestBMUEFIStopsWhenThereIsNoRoom(t *testing.T) {
+	t.Parallel()
+	full := strings.Replace(sfdiskGuest, `"size": 41940992`, `"size": 937000000`, 1)
+	f := uefiFixture(t, full)
+	out, err := f.run(t, "bm-uefi.sh")
+	if err == nil || !strings.Contains(out, "no room") || f.count("sgdisk -n") != 0 {
+		t.Fatalf("%v %q %v", err, out, f.called())
+	}
+}
+
+func TestBMUEFIScriptPassesShellcheck(t *testing.T) {
+	t.Parallel()
+	shellcheckScript(t, "bm-uefi.sh")
+}
+
+// shellcheckScript checks a bm-*.sh script that uses the settings of bm-ssh.sh (devdir and the others), which the worker
+// puts in front of it, so those names are not reported as unset.
+func shellcheckScript(t *testing.T, name string) {
+	t.Helper()
+	sc, err := exec.LookPath("shellcheck")
+	if err != nil {
+		t.Skip("shellcheck is not installed")
+	}
+	cmd := exec.Command(sc, "-s", "bash", "-e", "SC2154", "-")
+	cmd.Stdin = strings.NewReader(mustScript(t, name))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("%s", out)
+	}
+}
+
+// virt-v2v-in-place runs before the guest's own boot loader step, and stops with "could not find bootloader mount point"
+// when the disk has an EFI system partition that the file system table does not name (#835). So the line is written
+// here, into the guest's root, right after the partition is formatted, and only once.
+func TestBMUEFIWritesTheESPIntoTheGuestsFileSystemTable(t *testing.T) {
+	t.Parallel()
+	f := uefiFixture(t, sfdiskGuest)
+	f.mustRun(t, "bm-uefi.sh")
+	after, err := os.ReadFile(filepath.Join(f.state, "fstab-after"))
+	if err != nil {
+		t.Fatalf("the guest's root was never mounted and unmounted: %v %v", err, f.called())
+	}
+	if !strings.Contains(string(after), "UUID=ABCD-1234 /boot/efi vfat umask=0077 0 1\n") || !strings.Contains(string(after), "UUID=2222 /boot ext3") {
+		t.Fatalf("file system table: %q", after)
+	}
+	if f.count("mount ") < 1 || f.count("umount ") != 2 || f.count("losetup -d") != 4 {
+		t.Fatalf("clean-up: %v", f.called())
+	}
+}
+
+func TestBMUEFIDoesNotWriteTheESPLineTwice(t *testing.T) {
+	t.Parallel()
+	f := uefiFixture(t, sfdiskWithESP)
+	if err := os.WriteFile(filepath.Join(f.state, "fstab-before"), []byte("UUID=1111 / ext4 defaults 0 1\nUUID=ABCD-1234 /boot/efi vfat umask=0077 0 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.mustRun(t, "bm-uefi.sh")
+	after, _ := os.ReadFile(filepath.Join(f.state, "fstab-after"))
+	if strings.Count(string(after), "/boot/efi") != 1 {
+		t.Fatalf("file system table: %q", after)
+	}
+}
+
+// A partition name is the guest's own text. One that holds ",start:a[$(...)]" must not reach the shell's arithmetic.
+func TestBMUEFIIgnoresAPartitionNameThatForgesAField(t *testing.T) {
+	t.Parallel()
+	marker := filepath.Join(t.TempDir(), "pwned")
+	forged := strings.Replace(sfdiskGuest, `"size": 41940992,`,
+		`"size": 41940992, "name": "x,start:a[$(>`+marker+`)]",`, 1)
+	f := uefiFixture(t, forged)
+	f.mustRun(t, "bm-uefi.sh")
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the partition name ran a command on the worker")
+	}
+}
+
+// A guest whose /etc is a symlink must not have the worker's own file written through it.
+func TestBMUEFIDoesNotWriteThroughAGuestSymlink(t *testing.T) {
+	t.Parallel()
+	f := uefiFixture(t, sfdiskGuest)
+	host := filepath.Join(f.state, "hostetc")
+	if err := os.MkdirAll(host, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(host, "fstab"), []byte("host\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.state, "etc-is-link"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.mustRun(t, "bm-uefi.sh")
+	if b, _ := os.ReadFile(filepath.Join(host, "fstab")); string(b) != "host\n" {
+		t.Fatalf("the file behind the guest's symlink was written: %q", b)
+	}
+}
+
+// layoutFixture stands in for a guest of two plain partitions, a /boot of its own (p1) and a root (p2), by giving each
+// loop device its own name, UUID and role. The ESP is p3.
+func layoutFixture(t *testing.T, rootFstab string) *bmDrivesFixture {
+	t.Helper()
+	table := `{"partitiontable": {"label": "gpt", "unit": "sectors", "firstlba": 34, "lastlba": 937703054, "sectorsize": 512, "partitions": [
+{"node": "bmd0p1", "start": 2048, "size": 1000000, "type": "0FC63DAF-8483-4772-8E79-3D69D8477DE4"},
+{"node": "bmd0p2", "start": 1002048, "size": 40000000, "type": "0FC63DAF-8483-4772-8E79-3D69D8477DE4"},
+{"node": "bmd0p3", "start": 41943040, "size": 1048576, "type": "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"}
+]}}`
+	f := uefiFixture(t, table)
+	bin := filepath.Join(f.dir, "bin")
+	for name, body := range map[string]string{
+		"losetup": "#!/bin/bash\necho \"losetup $*\" >>\"$CALLS\"\ncase $1 in -f) echo \"/dev/loop-${4}\" ;; esac\n",
+		"blkid": `#!/bin/bash
+d=${@: -1}; d=${d##*/}
+case "$*" in
+*TYPE*) case $d in loop-513048576|loop-1048576) echo ext4 ;; *) echo vfat ;; esac ;;
+*UUID*) case $d in loop-1048576) echo BOOT-UUID ;; loop-513048576) echo ROOT-UUID ;; *) echo ESP-UUID ;; esac ;;
+*LABEL*) echo ;;
+esac
+`,
+		"mount":  "#!/bin/bash\nd=${@: -2:1}; d=${d##*/}\nmp=${@: -1}\necho \"$d\" >\"$mp/.dev\"\necho \"mount $d\" >>\"$CALLS\"\nif [ \"$d\" = loop-513048576 ]; then mkdir -p \"$mp/etc\" \"$mp/boot\"; cp \"$STATE/fstab-before\" \"$mp/etc/fstab\"; fi\n",
+		"umount": "#!/bin/bash\nd=$(cat \"$1/.dev\")\necho \"umount $d\" >>\"$CALLS\"\n[ -d \"$1/efi\" ] && touch \"$STATE/efi-on-$d\"\n[ -d \"$1/boot/efi\" ] && touch \"$STATE/efi-under-boot-on-$d\"\n[ -d \"$1/EFI\" ] && touch \"$STATE/EFI-on-$d\"\nrm -rf \"$1\"/* \"$1/.dev\"\n",
+	} {
+		if err := writeStub(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(f.state, "fstab-before"), []byte(rootFstab), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f *bmDrivesFixture) has(name string) bool {
+	_, err := os.Stat(filepath.Join(f.state, name))
+	return err == nil
+}
+
+// A guest with /boot on a partition of its own needs the folder efi at the top of that partition (#840).
+func TestBMUEFIMakesTheEFIFolderOnASeparateBootPartition(t *testing.T) {
+	t.Parallel()
+	f := layoutFixture(t, "UUID=ROOT-UUID / ext4 defaults 0 1\nUUID=BOOT-UUID /boot ext3 defaults 0 2\n")
+	f.mustRun(t, "bm-uefi.sh")
+	if !f.has("efi-on-loop-1048576") || f.has("efi-under-boot-on-loop-513048576") {
+		t.Fatalf("the efi folder is not on the /boot partition: %v", f.called())
+	}
+}
+
+// With no /boot of its own, the folder is /boot/efi on the root.
+func TestBMUEFIMakesBootEFIOnTheRootWhenBootIsNotSeparate(t *testing.T) {
+	t.Parallel()
+	f := layoutFixture(t, "UUID=ROOT-UUID / ext4 defaults 0 1\n")
+	f.mustRun(t, "bm-uefi.sh")
+	if !f.has("efi-under-boot-on-loop-513048576") || f.has("efi-on-loop-1048576") {
+		t.Fatalf("/boot/efi is not on the root: %v", f.called())
+	}
+}
+
+// virt-v2v-in-place looks for /boot/efi/EFI, so the folder EFI is made at the top of the new partition (#843), and also on one
+// a resumed move finds that has none.
+func TestBMUEFIMakesTheEFIFolderOnTheNewPartition(t *testing.T) {
+	t.Parallel()
+	f := layoutFixture(t, "UUID=ROOT-UUID / ext4 defaults 0 1\nUUID=BOOT-UUID /boot ext3 defaults 0 2\n")
+	f.mustRun(t, "bm-uefi.sh")
+	if !f.has("EFI-on-loop-21474836480") {
+		t.Fatalf("the EFI folder was not made on the partition: %v", f.called())
+	}
+}
+
+// The guest's table may name /boot by its path under /dev/disk (Ubuntu images do); it is the same partition as UUID=.
+func TestBMUEFIReadsABootPartitionNamedUnderDevDisk(t *testing.T) {
+	t.Parallel()
+	f := layoutFixture(t, "UUID=ROOT-UUID / ext4 defaults 0 1\n/dev/disk/by-uuid/BOOT-UUID /boot ext3 defaults 0 2\n")
+	f.mustRun(t, "bm-uefi.sh")
+	if !f.has("efi-on-loop-1048576") || f.has("efi-under-boot-on-loop-513048576") {
+		t.Fatalf("the efi folder is not on the /boot partition: %v", f.called())
+	}
+}
+
+func TestBMUEFIReadsABootPartitionNamedByLabelUnderDevDisk(t *testing.T) {
+	t.Parallel()
+	f := layoutFixture(t, "UUID=ROOT-UUID / ext4 defaults 0 1\n/dev/disk/by-label/BOOTL /boot ext3 defaults 0 2\n")
+	stub := `#!/bin/bash
+d=${@: -1}; d=${d##*/}
+case "$*" in
+*TYPE*) case $d in loop-513048576|loop-1048576) echo ext4 ;; *) echo vfat ;; esac ;;
+*UUID*) case $d in loop-1048576) echo BOOT-UUID ;; loop-513048576) echo ROOT-UUID ;; *) echo ESP-UUID ;; esac ;;
+*LABEL*) case $d in loop-1048576) echo BOOTL ;; esac ;;
+esac
+`
+	if err := writeStub(filepath.Join(f.dir, "bin", "blkid"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.mustRun(t, "bm-uefi.sh")
+	if !f.has("efi-on-loop-1048576") || f.has("efi-under-boot-on-loop-513048576") {
+		t.Fatalf("the efi folder is not on the /boot partition: %v", f.called())
+	}
+}

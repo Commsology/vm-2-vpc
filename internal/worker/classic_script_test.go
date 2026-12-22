@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classiccopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/classiccopy"
 )
 
 // readerBinary builds the real v2v-reader once for the tests, so the script runs the copy it runs on the worker.
@@ -33,7 +33,7 @@ func readerBinary(t *testing.T) string {
 			return
 		}
 		readerPath = filepath.Join(dir, "v2v-reader")
-		if out, err := exec.Command("go", "build", "-o", readerPath, "github.com/neil1taylor/vsphere-2-vpc/cmd/v2v-reader").CombinedOutput(); err != nil {
+		if out, err := exec.Command("go", "build", "-o", readerPath, "github.com/neil1taylor/vm-2-vpc/cmd/v2v-reader").CombinedOutput(); err != nil {
 			readerErr = fmt.Errorf("%v: %s", err, out)
 		}
 	})
@@ -281,7 +281,7 @@ func TestClassicFetchReportsAWriteFailureAndAnUnreadableSource(t *testing.T) {
 }
 
 func TestClassicFetchRefusesNamesItDoesNotKnow(t *testing.T) {
-	for _, pairs := range []string{"xvda:vdb", "csrc0:vdb;rm", "csrc0:", "csrc0:vdb:2", "csrc0:vdb:1:1", ""} {
+	for _, pairs := range []string{"xvda:vdb", "csrc0:vdb;rm", "csrc0:", "csrc0:vdb:5", "csrc0:vdb:1:1", ""} {
 		w := newCLWorld(t, 4096, 8192)
 		w.env["PAIRS"] = pairs
 		if out, err := w.start(t); err == nil {
@@ -317,6 +317,95 @@ func TestClassicFetchClearsWhatLiesAfterEachWrittenDiskBeforeItIsDone(t *testing
 	for _, want := range []string{"disk vdb 4096", "cleared vdb 4096", "cleared vdc 4096"} {
 		if !strings.Contains(st, want) {
 			t.Errorf("status lacks %q:\n%s", want, st)
+		}
+	}
+}
+
+func TestClassicFetchTellsTheReaderToZeroTheWholeDiskOfABareMetalDrive(t *testing.T) {
+	w := newCLWorld(t, 4096, 8192)
+	w.stubReader(t)
+	w.env["PAIRS"] = "csrc0:vdb:2 csrc2:vdc:2"
+	if out, err := w.start(t); err != nil || !strings.Contains(out, "started") {
+		t.Fatalf("%v %s", err, out)
+	}
+	if code := w.waitExit(t); code != "0" {
+		t.Fatalf("exit %s\n%s", code, w.status(t))
+	}
+	calls, _ := os.ReadFile(filepath.Join(w.dir, "reader.calls"))
+	for _, want := range []string{"classic-list " + w.devs + "/csrc2 2 ", "classic-copy " + w.devs + "/csrc2 " + w.devs + "/vdc 2 "} {
+		if !strings.Contains(string(calls), want) {
+			t.Errorf("the reader was not called with %q:\n%s", want, calls)
+		}
+	}
+}
+
+// shrinkStub is a reader for the shrink: for a boot disk of BOOT 3 it makes an image of 1024 bytes in the state folder, lists
+// it, and says "shrunk"; the copy then reads the image, not the source. STUB_LIST_RC is the exit code of the list.
+func (w *clWorld) shrinkStub(t *testing.T) {
+	t.Helper()
+	p := filepath.Join(w.bin, "reader-stub")
+	body := `#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$V2V_TEST_DIR/reader.calls"
+case "$1" in
+  classic-list)
+    if [ -n "${STUB_LIST_RC:-}" ] && [ "$3" = 3 ]; then echo "v2v-reader: the used data of the boot disk needs 9 GiB with its margin, but only 6 GiB fits" >&2; exit "$STUB_LIST_RC"; fi
+    if [ "$3" = 3 ] && [ "$#" = 6 ]; then head -c 1024 "$2" > "$6"; echo "0 512" > "$4"; echo "512 shrunk"; exit 0; fi
+    echo "0 512" > "$4"; echo "512 used" ;;
+  classic-copy)
+    dd if="$2" of="$3" bs=1 count=512 conv=notrunc 2> /dev/null
+    printf 'write %s %s\n' $(($7 + 512)) "$8" > "$6" ;;
+esac
+`
+	if err := os.WriteFile(p, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w.env["READER"] = p
+}
+
+func TestClassicFetchGivesAShrinkingBootDiskTheDriveSizeAndCopiesFromTheImage(t *testing.T) {
+	w := newCLWorld(t, 4096, 2048)
+	w.shrinkStub(t)
+	w.env["PAIRS"] = "csrc0:vdb:3"
+	if _, err := w.start(t); err != nil {
+		t.Fatal(err)
+	}
+	if code := w.waitExit(t); code != "0" {
+		t.Fatalf("exit %s\n%s", code, w.status(t))
+	}
+	calls, _ := os.ReadFile(filepath.Join(w.dir, "reader.calls"))
+	image := filepath.Join(w.state, "classic.image.0")
+	for _, want := range []string{
+		"classic-list " + w.devs + "/csrc0 3 " + filepath.Join(w.state, "classic.extents.0") + " 2048 " + image,
+		"classic-copy " + image + " " + w.devs + "/vdb 3 ",
+	} {
+		if !strings.Contains(string(calls), want) {
+			t.Errorf("the reader was not called with %q:\n%s", want, calls)
+		}
+	}
+	// the disk the guest now has is the drive's length, so that is the size the status reports and the tail clearing uses
+	if st := w.status(t); !strings.Contains(st, "disk vdb 2048") {
+		t.Errorf("status:\n%s", st)
+	}
+	if _, err := os.Stat(image); err == nil {
+		t.Error("the image was left on the worker's scratch space after the copy")
+	}
+}
+
+func TestClassicFetchPassesTheShrinkRefusalCodesOnAndCopiesNothing(t *testing.T) {
+	for _, rc := range []string{"10", "11", "12", "13", "14"} {
+		w := newCLWorld(t, 4096, 2048)
+		w.shrinkStub(t)
+		w.env["PAIRS"] = "csrc0:vdb:3 csrc2:vdc:2"
+		w.env["STUB_LIST_RC"] = rc
+		if _, err := w.start(t); err != nil {
+			t.Fatal(err)
+		}
+		if code := w.waitExit(t); code != rc {
+			t.Errorf("reader exit %s gave %s", rc, code)
+		}
+		calls, _ := os.ReadFile(filepath.Join(w.dir, "reader.calls"))
+		if strings.Contains(string(calls), "classic-copy") {
+			t.Errorf("a copy was started after a refusal:\n%s", calls)
 		}
 	}
 }

@@ -6,10 +6,10 @@ import (
 	"io"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcompare"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcopy"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guesttrack"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcompare"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guesttrack"
 )
 
 // Tracker is what the final pass needs of the write tracker; *guesttrack.Tracker is the real one.

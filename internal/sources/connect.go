@@ -3,11 +3,11 @@ package sources
 import (
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classic"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/hyperv"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/ocpv"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vbr"
+	"github.com/neil1taylor/vm-2-vpc/internal/classic"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/hyperv"
+	"github.com/neil1taylor/vm-2-vpc/internal/ocpv"
+	"github.com/neil1taylor/vm-2-vpc/internal/vbr"
 )
 
 // The readers below take the settings of one source from a view (Set.Env) or, where no set is held, from the

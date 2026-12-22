@@ -47,8 +47,14 @@ done
 
 for f in "$R"/etc/NetworkManager/system-connections/*.nmconnection; do
   [ -e "$f" ] || continue
-  if grep -q '^method=manual' "$f"; then rm -f "$f"; fi
+  if grep -q '^method=manual' "$f"; then rm -f "$f"; static_keyfile_removed=1; fi
 done
+# The removed static profile is replaced by one that takes the new card by its driver and its address by DHCP, which is
+# how a VPC server gets its reserved address; without it the server relies on NetworkManager's built-in default (#759).
+if [ -n "${static_keyfile_removed:-}" ]; then
+  (umask 077; printf '[connection]\nid=v2v-net\ntype=ethernet\nautoconnect=true\n\n[match]\ndriver=virtio_net;\n\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=ignore\n' > "$R/etc/NetworkManager/system-connections/v2v-net.nmconnection")
+  chmod 600 "$R/etc/NetworkManager/system-connections/v2v-net.nmconnection"
+fi
 
 rm -rf "$R"/var/lib/cloud/instances "$R"/var/lib/cloud/instance "$R"/var/lib/cloud/data "$R"/var/lib/cloud/sem
 rm -f "$R"/var/log/cloud-init.log "$R"/var/log/cloud-init-output.log
@@ -81,6 +87,10 @@ if [ -n "${BARE_METAL:-}" ]; then
 fi
 SERIAL_RESULT="$R/var/lib/v2v/serial-console.result"
 grubdef="$R/etc/default/grub"
+# A grub.d snippet is read after /etc/default/grub, so a guest snippet that assigns the kernel line (Ubuntu cloud images
+# ship 50-cloudimg-settings.cfg with GRUB_CMDLINE_LINUX_DEFAULT="console=tty1 console=ttyS0") undoes an edit made to the
+# defaults file. This snippet sorts after the guest's own and appends the console again (#893).
+consoledrop="$R/etc/default/grub.d/zz-v2v-console.cfg"
 
 serial_report() {
   mkdir -p "$R/var/lib/v2v" && printf 'VVR_SERIAL_CONSOLE=%s\n' "$1" > "$SERIAL_RESULT"
@@ -98,6 +108,7 @@ esac' _ "$grubdef" "$R" "${1:-}" 2>/dev/null
 }
 
 serial_restore() {
+  if [ -e "$consoledrop" ]; then unlink "$consoledrop"; fi
   if [ -e "$grubdef.vvr-orig" ]; then
     cat "$grubdef.vvr-orig" > "$grubdef" && unlink "$grubdef.vvr-orig"
   fi
@@ -160,6 +171,12 @@ serial_console() {
       printf '%s="${%s:+$%s }%s"\n' "$var" "$var" "$var" "$val"
     } >> "$grubdef" || { serial_fail "could not edit /etc/default/grub"; return 0; }
     if ! serial_var | grep -q "console=$SERIAL_TTY"; then
+      {
+        mkdir -p "$R/etc/default/grub.d" &&
+          printf '# Added by the VM to VPC move: the serial console, read after the guest snippets.\n%s="${%s:+$%s }%s"\n' "$var" "$var" "$var" "$val" > "$consoledrop"
+      } || true
+    fi
+    if ! serial_var | grep -q "console=$SERIAL_TTY"; then
       serial_skip "the kernel line GRUB_CMDLINE_LINUX in /etc/default/grub is overridden or cannot be edited"
       return 0
     fi
@@ -221,6 +238,18 @@ BM_MENU_FAIL=
 GRUB_REGENERATED=
 BM_MENU="GRUB_TERMINAL=console serial|GRUB_SERIAL_COMMAND=serial --unit=1 --speed=115200|GRUB_TIMEOUT=5|GRUB_TIMEOUT_STYLE=menu"
 
+# bm_menu_bad prints the first menu setting that grub would not read as wanted.
+bm_menu_bad() {
+  oldifs=$IFS
+  IFS='|'
+  for kv in $BM_MENU; do
+    k=${kv%%=*}
+    v=${kv#*=}
+    if [ "$(serial_var "$k")" != "$v" ]; then IFS=$oldifs; printf '%s' "$k"; return 0; fi
+  done
+  IFS=$oldifs
+}
+
 bm_menu_set() {
   [ -e "$grubdef" ] || return 0
   need=0
@@ -242,19 +271,24 @@ bm_menu_set() {
     if [ -s "$grubdef" ] && [ -n "$(tail -c 1 "$grubdef")" ]; then echo; fi
     printf 'GRUB_TERMINAL="console serial"\nGRUB_SERIAL_COMMAND="serial --unit=1 --speed=115200"\nGRUB_TIMEOUT=5\nGRUB_TIMEOUT_STYLE=menu\n'
   } >> "$grubdef" || { cat "$grubdef.vvr-bm" > "$grubdef"; unlink "$grubdef.vvr-bm"; BM_MENU_FAIL="could not edit /etc/default/grub"; return 0; }
-  oldifs=$IFS
-  IFS='|'
-  for kv in $BM_MENU; do
-    k=${kv%%=*}
-    v=${kv#*=}
-    if [ "$(serial_var "$k")" != "$v" ]; then
-      IFS=$oldifs
-      cat "$grubdef.vvr-bm" > "$grubdef"; unlink "$grubdef.vvr-bm"
-      BM_MENU_FAIL="$k is set again by a file under /etc/default/grub.d, so the menu cannot be shown on the serial console"
-      return 0
-    fi
-  done
-  IFS=$oldifs
+  # A grub.d snippet is read after /etc/default/grub (Ubuntu cloud images ship 50-cloudimg-settings.cfg with
+  # GRUB_TERMINAL=console, P-508). The guest's own snippet is left alone: a snippet of ours that sorts after it sets the
+  # four values again.
+  dropin="$R/etc/default/grub.d/zz-v2v-serial.cfg"
+  bad=$(bm_menu_bad)
+  if [ -n "$bad" ]; then
+    {
+      mkdir -p "$R/etc/default/grub.d" &&
+        printf '# Added by the VM to VPC move: the serial console menu, read after the guest snippets.\nGRUB_TERMINAL="console serial"\nGRUB_SERIAL_COMMAND="serial --unit=1 --speed=115200"\nGRUB_TIMEOUT=5\nGRUB_TIMEOUT_STYLE=menu\n' > "$dropin"
+    } || true
+    bad=$(bm_menu_bad)
+  fi
+  if [ -n "$bad" ]; then
+    if [ -e "$dropin" ]; then unlink "$dropin"; fi
+    cat "$grubdef.vvr-bm" > "$grubdef"; unlink "$grubdef.vvr-bm"
+    BM_MENU_FAIL="$bad is set again by a file under /etc/default/grub.d, so the menu cannot be shown on the serial console"
+    return 0
+  fi
   unlink "$grubdef.vvr-bm"
   BM_MENU_CHANGED=1
 }
@@ -425,6 +459,26 @@ bm_loader() {
   bm_report LOADER copied
 }
 
+# bm_efi_state leaves what the EFI partition holds when the loader step ends, so a failure at the boot check can be read afterwards
+# (#878): VVR_BM_BOOTX64=yes or no, and VVR_BM_ESP_FILES, the files below EFI two levels deep on one line. The names are the
+# guest's text, so a new line in one becomes ";" and every other character that is not printable is dropped, and the list is
+# cut at 400 characters. Nothing is followed through a link and nothing is written to the partition.
+bm_efi_state() {
+  esp="$R/boot/efi"
+  efi=$(find "$esp" -mindepth 1 -maxdepth 1 -type d -iname EFI 2>/dev/null | head -n 1)
+  have=no
+  if [ -n "$efi" ]; then
+    bootdir=$(find "$efi" -mindepth 1 -maxdepth 1 -type d -iname BOOT 2>/dev/null | head -n 1)
+    if [ -n "$bootdir" ] && [ -n "$(find "$bootdir" -maxdepth 1 -type f -iname BOOTX64.EFI 2>/dev/null | head -n 1)" ]; then have=yes; fi
+  fi
+  bm_report BOOTX64 "$have"
+  files=
+  if [ -n "$efi" ]; then
+    files=$(find "$efi" -mindepth 1 -maxdepth 2 -type f 2>/dev/null | sed "s#^$esp/##" | tr '\n' ';' | tr -cd '[:print:]' | head -c 400)
+  fi
+  bm_report ESP_FILES "$files"
+}
+
 # bm_aside moves a source network definition into BM_BACKUP, keeping its path, so only one definition is left.
 bm_aside() {
   rel=${1#"$R"/}
@@ -495,7 +549,7 @@ bm_net() {
   networkmanager)
     mkdir -p "$R/etc/NetworkManager/system-connections"
     out="$R/etc/NetworkManager/system-connections/v2v-bm.nmconnection"; mode=600
-    printf '[connection]\nid=v2v-bm\ntype=ethernet\nautoconnect=true\n\n[match]\nmatch-device=interface-name:en*\n\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=ignore\n' > "$out" ;;
+    printf '[connection]\nid=v2v-bm\ntype=ethernet\nautoconnect=true\n\n[match]\ninterface-name=en*;\n\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=ignore\n' > "$out" ;;
   ifupdown)
     # interfaces keeps only the loopback and the include of interfaces.d; the source's stanzas are in the backup.
     if [ -e "$R/etc/network/interfaces" ]; then bm_aside_copy "$R/etc/network/interfaces" || { bm_report NET "failed:could not keep /etc/network/interfaces"; return 0; }; fi
@@ -529,6 +583,7 @@ bm_net() {
 if [ -n "${BARE_METAL:-}" ]; then
   if [ -e "$BM_RESULT" ]; then unlink "$BM_RESULT"; fi
   bm_loader || bm_report LOADER "failed:the fallback loader step stopped unexpectedly"
+  bm_efi_state || bm_report BOOTX64 "unknown"
   bm_net || bm_report NET "failed:the network step stopped unexpectedly"
 fi
 exit 0

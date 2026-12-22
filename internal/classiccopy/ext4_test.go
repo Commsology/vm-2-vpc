@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
 )
 
 // ext4Cfg describes a small ext4 image built in pure Go. The builder writes only what the reader looks at: a superblock,

@@ -5,7 +5,7 @@ import { api, type SecurityGroup, type Subnet } from '../../api';
 import { HelpedField } from '../../components/FieldHelp';
 import LoadError from '../../components/LoadError';
 import SelectableTable from '../../components/SelectableTable';
-import { dropPlan, typedAddressOnly, type Flow, type StepProps } from './flow';
+import { dropPlan, isKVM, typedAddressOnly, type Flow, type StepProps } from './flow';
 
 const regionName = /^[a-z]{2,}-[a-z0-9]+$/;
 
@@ -101,7 +101,7 @@ export default function Network({ flow, update }: StepProps) {
   }, [flow.region, attempt]);
 
   const vsphere = flow.source === 'vsphere';
-  const ovaSource = flow.source === 'ova';
+  const ovaSource = flow.source === 'ova' || flow.source === 'image' || isKVM(flow.source);
   const hypervSource = flow.source === 'hyperv';
   const ocpvSource = flow.source === 'ocpv';
   const classicSource = flow.source === 'classic-vsi' || flow.source === 'classic-bm';
@@ -169,6 +169,13 @@ export default function Network({ flow, update }: StepProps) {
         />
       )}
       <SecurityGroups flow={flow} update={update} />
+      <TextInput
+        id="worker-subnet"
+        labelText="Worker subnet (optional)"
+        helperText="The name or id of a subnet for the temporary worker that copies the disks. It must be in the same VPC and zone as the subnet above. If you leave it empty, v2vd uses its own worker subnet setting, then the subnet above."
+        value={flow.workerSubnet ?? ''}
+        onChange={(e) => update({ workerSubnet: e.target.value, ...dropPlan(flow, 'the worker subnet') })}
+      />
       {vsphere && !canKeep && (
         <InlineNotification
           kind="info"
@@ -184,7 +191,7 @@ export default function Network({ flow, update }: StepProps) {
           lowContrast
           hideCloseButton
           title="Type the address"
-          subtitle="An OVA file has no address of its own, so type the one the new server will use. v2vd checks it against the subnet only."
+          subtitle="An OVA file or disk image has no address of its own, so type the one the new server will use. v2vd checks it against the subnet only."
         />
       )}
       {hypervSource && (
@@ -210,8 +217,8 @@ export default function Network({ flow, update }: StepProps) {
           kind="info"
           lowContrast
           hideCloseButton
-          title="The new server gets a new address"
-          subtitle="A Classic address cannot move to VPC, so the new server cannot keep the Classic server's address. Let the subnet choose one, or type an address inside the subnet. Anything that reaches the server by its Classic address must be pointed at the new one."
+          title="Only the private address can be kept"
+          subtitle="The public address cannot move to VPC: IBM owns it. The private address can be kept only by a server read by image (a Windows virtual server, cold move): type it, choose a subnet that holds it, and use a VPC with no Classic access and on no Transit Gateway that also connects to Classic. Otherwise let the subnet choose an address, or type one inside the subnet, and point anything that reaches the server by its Classic address at the new one."
         />
       )}
       {!vsphere && !typedOnly && !classicSource && (

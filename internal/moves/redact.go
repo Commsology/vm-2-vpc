@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
 )
 
 // redactWriter replaces every secret value in what it writes with ****, so that an error text from vCenter or

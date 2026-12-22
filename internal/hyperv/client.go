@@ -12,7 +12,7 @@ import (
 
 	"github.com/masterzen/winrm"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // maxCommandChars is what one WinRM command line may hold: cmd.exe stops at 8191 characters, and an encoded PowerShell

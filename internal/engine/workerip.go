@@ -4,10 +4,10 @@ import (
 	"context"
 	"sync"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // planLister is what a store that keeps plans, batches and move records offers. The engine reads it to learn which
@@ -24,11 +24,13 @@ var workerIPMu sync.Mutex
 
 func (r *run) workerIPName() string { return r.base + "-worker-ip" }
 
-// workerSubnetPlacement is the subnet workers go to, with no server's settings: the install's worker subnet when it
-// has one, otherwise the target's subnet.
+// workerSubnetPlacement is the subnet workers go to, with no server's settings: the plan's worker subnet, else the
+// install's when it has one, otherwise the target's subnet.
 func (r *run) workerSubnetPlacement(p plan.Plan) vpc.Placement {
 	pl := placement(p, nil)
-	if sn := r.e.d.WorkerSubnet; sn != "" {
+	if sn := p.Worker.Subnet; sn != "" {
+		pl.Subnet = sn
+	} else if sn := r.e.d.WorkerSubnet; sn != "" {
 		pl.Subnet = sn
 	}
 	return pl

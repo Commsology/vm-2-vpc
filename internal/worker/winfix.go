@@ -9,7 +9,8 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcutover"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 const (
@@ -333,6 +334,7 @@ func (s *Session) FixWindowsGuest(ctx context.Context, devs []string, licence, b
 		"XEN_SERVICES":                  strings.Join(xenServices, " "),
 		"XEN_SERVICE_REG":               xenServiceRegTemplate(),
 		"XEN_CLASS_REG":                 xenClassReg(),
+		"FENCE_RULE_NAMES":              strings.Join(guestcutover.FenceRuleNames(), " "),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("the Windows guest fixes failed: %w", err)

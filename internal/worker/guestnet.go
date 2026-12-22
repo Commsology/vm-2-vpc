@@ -12,7 +12,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestnet"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestnet"
 )
 
 // Limits on what the worker reads back from a guest, whose disk is not trusted.
@@ -33,6 +33,8 @@ type GuestFix struct {
 	BareMetal         bool // the physical-server fixes of spec 3.7: ttyS1, GRUB menu on serial, fallback loader, network by name
 	// Driver is the network card driver step of a bare metal move (spec 3.7), or nil when the guest's kernel has the driver.
 	Driver *DriverInstall
+	// UEFI is the boot loader step of a BIOS guest that biosToUefi: convert moves (D358), or nil when the disk already boots by EFI.
+	UEFI *UEFIInstall
 }
 
 // ReadGuestNet reads the converted boot volume's network files and the MAC address strings under /etc, with one
@@ -67,6 +69,8 @@ func parseGuestNet(out string) (guestnet.Guest, error) {
 		switch {
 		case l == "cloud-init true":
 			g.CloudInitInstalled = true
+		case strings.HasPrefix(l, "tool "):
+			g.Tools = append(g.Tools, strings.TrimPrefix(l, "tool "))
 		case strings.HasPrefix(l, "link "):
 			f := strings.Fields(l)
 			if len(f) != 3 {

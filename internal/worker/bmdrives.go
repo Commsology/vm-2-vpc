@@ -13,8 +13,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/ramenv"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/ramenv"
 )
 
 // The worker reaches a bare metal server's drives (spec 3.1, D118): the copy agent serves each drive on a root-only
@@ -319,6 +319,27 @@ func (s *Session) WriteHead(ctx context.Context, srv BMServer) error {
 	}
 	if _, err := s.runBM(ctx, "bm-head.sh", map[string]string{"SERVER": srv.IP, "LOGIN": srv.Login}); err != nil {
 		return fmt.Errorf("could not write the first MiB of the boot disk to the server at %s: %w", srv.IP, err)
+	}
+	return nil
+}
+
+// WriteHeadConvertingToUEFI is WriteHead for a guest that boots by BIOS and is converted (D359): the boot drive's MBR
+// partition table becomes a GPT, and an EFI system partition is added after the last partition and formatted (D357). It
+// can be run again; a drive that has an EFI system partition keeps it.
+func (s *Session) WriteHeadConvertingToUEFI(ctx context.Context, srv BMServer) error {
+	if err := srv.check(); err != nil {
+		return err
+	}
+	env := map[string]string{"SERVER": srv.IP, "LOGIN": srv.Login, "UEFI_CONVERT": "1"}
+	if _, err := s.runBM(ctx, "bm-head.sh", env); err != nil {
+		return fmt.Errorf("could not write the first MiB of the boot disk to the server at %s: %w", srv.IP, err)
+	}
+	out, err := s.runBM(ctx, "bm-uefi.sh", env)
+	if err != nil {
+		return fmt.Errorf("could not add an EFI system partition to the boot drive of the server at %s: %w", srv.IP, err)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(out), "esp created ") && strings.TrimSpace(out) != "esp present" {
+		return fmt.Errorf("the EFI system partition step of the server at %s said %q", srv.IP, strings.TrimSpace(out))
 	}
 	return nil
 }

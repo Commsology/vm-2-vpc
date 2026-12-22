@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestpush"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestpush"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // InstallCommandHeader carries the one command that installs the downloaded agent file.
@@ -32,6 +32,7 @@ func (s *Server) agentFile(w http.ResponseWriter, r *http.Request) {
 		s.writeCoded(w, http.StatusNotFound, err, "the file exists while a move that installs the agent is running; GET "+Prefix+"/moves/"+rec.ID+" shows the move's state")
 		return
 	}
+	_ = s.d.Moves.Store.AppendLog(rec.ID, "the agent file was downloaded by "+startedBy(r)+" ("+d.Name+", "+strconv.Itoa(len(d.Data))+" bytes)")
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+d.Name+`"`)
 	w.Header().Set("Content-Length", strconv.Itoa(len(d.Data)))

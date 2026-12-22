@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/pkgmirror"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/pkgmirror"
 )
 
 //go:embed scripts/*.sh
@@ -279,6 +279,18 @@ func (s *Session) FixGuest(ctx context.Context, bootDev string, f GuestFix) ([]h
 			env[k] = v
 		}
 	}
+	if f.UEFI != nil {
+		if !f.BareMetal {
+			return nil, fmt.Errorf("the guest fixes were not run: the boot loader step is for a bare metal move only")
+		}
+		ue, err := uefiEnv(*f.UEFI)
+		if err != nil {
+			return nil, fmt.Errorf("the guest fixes were not run: %w", err)
+		}
+		for k, v := range ue {
+			env[k] = v
+		}
+	}
 	out, err := s.run(ctx, "fix-guest.sh", env)
 	if err != nil {
 		return nil, fmt.Errorf("the guest fixes failed: %w", err)
@@ -294,16 +306,53 @@ func (s *Session) FixGuest(ctx context.Context, bootDev string, f GuestFix) ([]h
 			return nil, fmt.Errorf("the guest fixes failed: the network card driver was not installed: %s", why)
 		}
 	}
+	if f.UEFI != nil {
+		if why := uefiFailure(out); why != "" {
+			return nil, fmt.Errorf("the guest fixes failed: the boot loader for UEFI was not installed: %s", why)
+		}
+		if why := bareMetalLoaderSkipped(out); why != "" {
+			return nil, fmt.Errorf("the guest fixes failed: the fallback boot loader was not placed on the converted disk: %s", why)
+		}
+	}
 	if f.BareMetal {
 		if why := bareMetalFixFailure(out); why != "" {
 			return nil, fmt.Errorf("the guest fixes failed: %s", why)
 		}
 	}
-	msgs := serialConsoleMessages(out)
+	msgs := serialConsoleMessages(out, f.BareMetal)
 	if strings.Contains(out, "VVR_RELABEL=failed") {
 		msgs = append(msgs, help.New("serial-console-relabel-failed"))
 	}
+	if f.BareMetal {
+		if lines := bareMetalFixLines(out); lines != "" {
+			msgs = append(msgs, help.New("note-bm-fix-output", lines))
+		}
+	}
 	return msgs, nil
+}
+
+// bareMetalFixLines is what the guest fixes printed about the bare metal steps (the lines that start VVR_BM_), one to a line,
+// for the move's record (#878). The values are the guest's text (a file name on the EFI partition), so only printable
+// ASCII is kept and each line is cut at 500 characters.
+func bareMetalFixLines(out string) string {
+	var keep []string
+	for _, l := range strings.Split(out, "\n") {
+		l = strings.TrimSpace(l)
+		if !strings.HasPrefix(l, "VVR_BM_") {
+			continue
+		}
+		l = strings.Map(func(r rune) rune {
+			if r < ' ' || r > '~' {
+				return -1
+			}
+			return r
+		}, l)
+		if len(l) > 500 {
+			l = l[:500]
+		}
+		keep = append(keep, l)
+	}
+	return strings.Join(keep, "\n")
 }
 
 // bareMetalFixFailure returns the reason guest-fix.sh gave when the fallback loader or the network definition for a bare
@@ -335,7 +384,7 @@ func luksInitramfsFailure(out string) string {
 // serialConsoleMessages reads the line guest-fix.sh leaves about the serial console: enabled (a note), already set
 // up (nothing to say), or skipped, failed, missing or not understood (a warning, because the new server may then have
 // no console login).
-func serialConsoleMessages(out string) []help.Message {
+func serialConsoleMessages(out string, bareMetal bool) []help.Message {
 	for _, l := range strings.Split(out, "\n") {
 		v, ok := strings.CutPrefix(strings.TrimSpace(l), "VVR_SERIAL_CONSOLE=")
 		if !ok {
@@ -343,7 +392,12 @@ func serialConsoleMessages(out string) []help.Message {
 		}
 		switch {
 		case v == "enabled":
-			return []help.Message{help.New("note-serial-console-enabled")}
+			// The same values as SERIAL_TTY and SERIAL_ARG in guest-fix.sh.
+			tty, arg := "ttyS0", "console=ttyS0,115200"
+			if bareMetal {
+				tty, arg = "ttyS1", "console=ttyS1,115200n8"
+			}
+			return []help.Message{help.New("note-serial-console-enabled", arg, tty, tty)}
 		case v == "already":
 			return nil
 		case strings.HasPrefix(v, "skipped:"), strings.HasPrefix(v, "failed:"):

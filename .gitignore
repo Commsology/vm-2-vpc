@@ -6,6 +6,7 @@
 /internal/moves/embed/v2v-reader
 /internal/moves/embed/v2v-agent
 /internal/moves/embed/v2v-guest-linux
+/internal/moves/embed/v2v-guest-windows.exe
 *.tfstate
 *.tfstate.*
 .terraform/

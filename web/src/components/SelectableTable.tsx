@@ -1,4 +1,4 @@
-// Copied from veeam-vpc-restore@14e0e58 web/src/components/SelectableTable.tsx; changed: none.
+// Copied from veeam-vpc-restore@14e0e58 web/src/components/SelectableTable.tsx; changed: optional size and className.
 import {
   DataTable,
   Table,
@@ -37,10 +37,14 @@ interface Props {
   /** The accessible name of a row's radio button. */
   radioLabel: (row: Row) => string;
   searchLabel?: string;
+  /** Carbon row height; compact tables use 'sm'. */
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+  /** Added to the table, for styles of one list. */
+  className?: string;
 }
 
 /** A Carbon table where one row can be chosen with a radio button, with an optional search box. */
-export default function SelectableTable({ title, description, headers, rows, selectedId, onSelect, radioLabel, searchLabel }: Props) {
+export default function SelectableTable({ title, description, headers, rows, selectedId, onSelect, radioLabel, searchLabel, size, className }: Props) {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   const shown = q ? rows.filter((r) => (r.searchText ?? '').toLowerCase().includes(q)) : rows;
@@ -56,7 +60,7 @@ export default function SelectableTable({ title, description, headers, rows, sel
               </TableToolbarContent>
             </TableToolbar>
           )}
-          <Table {...getTableProps()}>
+          <Table {...getTableProps()} size={size} className={className}>
             <TableHead>
               <TableRow>
                 <TableHeader aria-label="Choose" />

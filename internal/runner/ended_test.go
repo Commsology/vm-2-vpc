@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
 )
 
 // MoveEnded is called after a move's job leaves the runner, so v2vd can drop a source being removed when its last

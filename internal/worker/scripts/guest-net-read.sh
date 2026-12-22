@@ -54,4 +54,8 @@ find /scratch/v2v-etc -type l -delete
     echo "link $p $(printf '%s' "$v" | tr -d '[:space:]')"
   done
 } <<< "$facts"
+# The tool folders are reported when they exist, empty or not: a guest with netplan and no settings still needs one.
+[ -d /scratch/v2v-etc/netplan ] && echo "tool netplan"
+[ -d /scratch/v2v-etc/NetworkManager ] && echo "tool networkmanager"
+{ [ -e /scratch/v2v-etc/network/interfaces ] || [ -d /scratch/v2v-etc/network/interfaces.d ]; } && echo "tool ifupdown"
 ETC=/scratch/v2v-etc sh /scratch/v2v-select.sh

@@ -1,5 +1,5 @@
 // Package classicimage captures a Classic virtual server's disks into an image template, exports the template to Object
-// Storage and deletes it again (spec docs/specs/2026-12-03-classic-sources.md, section 5.5, way I). It is separate from
+// Storage and deletes it again (the classic-sources spec, section 5.5, way I). It is separate from
 // internal/classic, which never changes an image or an object: this package is the only place that makes those calls.
 //
 // Nothing here stops, starts or cancels a server. The delete is the DELETE verb on the template service only: a
@@ -20,8 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classic"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/classic"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // ServerID is the Classic id of a virtual server; ImageID is the id of an image template. They are not interchangeable.

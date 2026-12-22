@@ -63,7 +63,7 @@ describe('Moves table', () => {
     installFakeApi({ 'GET /moves': { json: [done] } });
     render(<Moves />);
     await screen.findByRole('link', { name: 'db01' });
-    expect(document.title).toBe('Moves – vSphere to VPC');
+    expect(document.title).toBe('Moves – VM to VPC');
   });
 });
 

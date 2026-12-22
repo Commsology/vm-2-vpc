@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vsphere"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
+	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // fakeLister is the VPC calls for one region. A non-nil err is what every call answers.
@@ -21,6 +21,7 @@ type fakeLister struct {
 	vpcAsked   []string
 	allSubnets []vpc.Subnet
 	extraKeys  []vpc.Key
+	images     []vpc.Image
 }
 
 func (f *fakeLister) Zones(context.Context) ([]vpc.Zone, error) {
@@ -44,6 +45,9 @@ func (f *fakeLister) Keys(context.Context) ([]vpc.Key, error) {
 	return append([]vpc.Key{{ID: "k-1", Name: "ops", Type: "rsa"}}, f.extraKeys...), f.err
 }
 func (f *fakeLister) Images(context.Context) ([]vpc.Image, error) {
+	if f.images != nil {
+		return f.images, f.err
+	}
 	return []vpc.Image{{ID: "i-1", Name: "ubuntu", OS: "Ubuntu Linux"}}, f.err
 }
 
@@ -246,4 +250,32 @@ func TestVPCListsWithNoListerAre503(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	wantErrorCode(t, decode[errorBody](t, rec), "vpc-lister-missing")
+}
+
+// A guest family narrows the image list to the stock images a move of that family could use: one image per operating
+// system and version, never a Windows image for a Linux guest (#735).
+func TestImagesListNarrowsToTheGuestFamily(t *testing.T) {
+	e := newEnv(t, 0)
+	e.withLister(&fakeLister{images: []vpc.Image{
+		{ID: "i-1", Name: "ibm-ubuntu-24-04-3-minimal-amd64-1", OS: "Ubuntu Linux"},
+		{ID: "i-2", Name: "ibm-ubuntu-24-04-3-minimal-amd64-2", OS: "Ubuntu Linux"},
+		{ID: "i-3", Name: "ibm-redhat-9-6-minimal-amd64-3", OS: "Red Hat Enterprise Linux"},
+		{ID: "i-4", Name: "ibm-windows-server-2022-full-standard-amd64-43", OS: "Windows Server"},
+	}})
+	names := func(q string) []string {
+		var out []string
+		for _, im := range decode[[]vpc.Image](t, get(e.h, "/vpc/images?region=eu-de"+q)) {
+			out = append(out, im.Name)
+		}
+		return out
+	}
+	if got := strings.Join(names("&guest=linux"), " "); got != "ibm-redhat-9-6-minimal-amd64-3 ibm-ubuntu-24-04-3-minimal-amd64-2" {
+		t.Errorf("linux: %s", got)
+	}
+	if got := strings.Join(names("&guest=windows"), " "); got != "ibm-windows-server-2022-full-standard-amd64-43" {
+		t.Errorf("windows: %s", got)
+	}
+	if got := len(names("")); got != 4 {
+		t.Errorf("no guest family lists every image, got %d", got)
+	}
 }

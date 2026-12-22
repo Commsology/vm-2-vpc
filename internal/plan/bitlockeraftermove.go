@@ -1,6 +1,6 @@
 package plan
 
-import "github.com/neil1taylor/vsphere-2-vpc/internal/help"
+import "github.com/neil1taylor/vm-2-vpc/internal/help"
 
 // What happens to BitLocker on the new server after the move (issue #314, owner decision 28 Nov 2026). A VPC server
 // has no TPM, so the volume's TPM protector can never unseal it. Either way the move types the recovery key at the VNC

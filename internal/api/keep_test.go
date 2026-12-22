@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // KeepFailed is what the engine of a bare metal move offers; the fake answers as it does for a move with nothing kept.

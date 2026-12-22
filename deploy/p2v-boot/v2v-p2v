@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""v2v-p2v: the program of the v2v boot image. It reads a physical machine that was booted from the image.
+
+  v2v-p2v describe                       print machine.json, which v2v plan --source physical reads
+  v2v-p2v export --disk sda --endpoint https://s3.eu-de.cloud-object-storage.appdomain.cloud \
+                 --bucket BUCKET --object disk.raw [--scratch DIR]
+                                         upload the disk to Object Storage; the HMAC access key and secret are
+                                         the first two lines of standard input (or typed, with no echo)
+
+It never writes to a disk of the machine: every disk is made read-only in the kernel before it is read, and file
+systems are mounted read-only. It prints no credential, and machine.json holds no serial number, address or credential.
+"""
+import argparse
+import getpass
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+
+SYS = os.environ.get("V2V_P2V_SYS", "/sys")
+PROC = os.environ.get("V2V_P2V_PROC", "/proc")
+RUN = os.environ.get("V2V_P2V_RUN", "/run/v2v-p2v")
+DEV = os.environ.get("V2V_P2V_DEV", "/dev")
+
+ESP = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+# the options that stop a file system from replaying its journal, which would write to the disk
+MOUNT = {
+    "ext2": "ro", "ext3": "ro,noload", "ext4": "ro,noload",
+    "xfs": "ro,norecovery,nouuid", "btrfs": "ro,rescue=nologreplay", "ntfs": "ro",
+}
+LOCAL_FS = set(MOUNT) | {"vfat", "ext2", "f2fs", "jfs", "reiserfs"}
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
+
+
+def say(*a):
+    print(*a, file=sys.stderr)
+
+
+def run(*cmd, check=True):
+    """Run a command and return what it printed. A missing tool is an empty answer when check is false."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True)
+    except FileNotFoundError:
+        if check:
+            raise
+        return ""
+    if p.returncode != 0 and check:
+        raise RuntimeError("%s failed with exit %d" % (cmd[0], p.returncode))
+    return p.stdout
+
+
+def lsblk():
+    cols = "NAME,TYPE,SIZE,PTTYPE,FSTYPE,PARTTYPE,UUID,LABEL,PARTUUID,MOUNTPOINTS"
+    return json.loads(run("lsblk", "-J", "-b", "-o", cols))["blockdevices"]
+
+
+def walk(node):
+    yield node
+    for c in node.get("children") or []:
+        yield from walk(c)
+
+
+def mounts_of(node):
+    return [m for m in (node.get("mountpoints") or []) if m]
+
+
+def boot_medium(tree):
+    """The disk this image booted from: the one that holds the file system mounted at /."""
+    for d in tree:
+        if any("/" in mounts_of(n) for n in walk(d)):
+            return d["name"]
+    return ""
+
+
+def machine_disks(tree):
+    medium = boot_medium(tree)
+    return [d for d in tree if d.get("type") == "disk" and d["name"] != medium]
+
+
+def make_read_only(disks):
+    """Every disk of the machine, and its partitions, is made read-only in the kernel before anything reads it."""
+    for d in disks:
+        for n in walk(d):
+            if n.get("type") in ("disk", "part"):
+                run("blockdev", "--setro", "%s/%s" % (DEV, n["name"]))
+    # arrays and volume groups are assembled and activated read-only, so they can be read and cannot be written
+    run("mdadm", "--assemble", "--scan", "--readonly", check=False)
+    run("vgchange", "-ay", "--sysinit", check=False)
+
+
+def mount_ro(node, where):
+    opts = MOUNT.get(node.get("fstype") or "")
+    if opts is None:
+        return False
+    os.makedirs(where, exist_ok=True)
+    p = subprocess.run(["mount", "-o", opts, "%s/%s" % (DEV, node["name"]) if node.get("type") in ("disk", "part") else "/dev/mapper/%s" % node["name"], where],
+                       capture_output=True, text=True)
+    return p.returncode == 0
+
+
+def read_file(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read(65536)
+    except OSError:
+        return ""
+
+
+def parse_os_release(text):
+    out = {}
+    for line in text.splitlines():
+        k, _, v = line.partition("=")
+        out[k.strip()] = v.strip().strip('"')
+    return out
+
+
+def fstab_specs(text):
+    """The devices a system needs to mount at start: local file systems that are not marked nofail."""
+    for line in text.splitlines():
+        f = line.split("#")[0].split()
+        if len(f) < 4 or f[1] in ("/", "swap", "none") or f[2] not in LOCAL_FS or "nofail" in f[3].split(","):
+            continue
+        yield f[0]
+
+
+def device_names(spec, tree):
+    """The top-level disks that hold the device an fstab line names (by UUID, LABEL, PARTUUID or path)."""
+    key = None
+    for prefix, field in (("UUID=", "uuid"), ("LABEL=", "label"), ("PARTUUID=", "partuuid")):
+        if spec.startswith(prefix):
+            key = (field, spec[len(prefix):].strip('"').lower())
+    found = set()
+    for d in tree:
+        for n in walk(d):
+            if key and (n.get(key[0]) or "").lower() == key[1]:
+                found.add(d["name"])
+            elif not key and spec in ("%s/%s" % (DEV, n["name"]), "/dev/mapper/%s" % n["name"]):
+                found.add(d["name"])
+    return found
+
+
+def system_of(disk, scratch):
+    """Mount each file system of the disk read-only, in turn, and look for a system. Returns (system, hostname, fstab text)."""
+    for i, n in enumerate(walk(disk)):
+        if n.get("type") == "disk" or (n.get("fstype") or "") not in MOUNT:
+            continue
+        where = "%s/%s-%d" % (scratch, disk["name"], i)
+        if not mount_ro(n, where):
+            continue
+        try:
+            rel = parse_os_release(read_file(where + "/etc/os-release"))
+            if rel.get("ID"):
+                return ({"family": "linux", "id": rel["ID"], "version": rel.get("VERSION_ID", "")},
+                        read_file(where + "/etc/hostname").strip(), read_file(where + "/etc/fstab"))
+            if os.path.isdir(where + "/Windows/System32"):
+                return {"family": "windows", "id": "windows", "version": ""}, "", ""
+        finally:
+            subprocess.run(["umount", where], capture_output=True)
+    return None, "", ""
+
+
+def arrays(tree, disks):
+    """RAID arrays and LVM volume groups, each with the disks it lies on."""
+    names = {d["name"] for d in disks}
+    out = []
+    spans = {}
+    for d in tree:
+        if d["name"] not in names:
+            continue
+        for n in walk(d):
+            if n.get("type", "").startswith("raid") or n.get("type", "").startswith("md"):
+                spans.setdefault((n["name"], n["type"]), set()).add(d["name"])
+    for (name, kind), ds in sorted(spans.items()):
+        out.append({"name": name, "kind": kind, "disks": sorted(ds)})
+    pv_disk = {}
+    for d in disks:
+        for n in walk(d):
+            pv_disk[n["name"]] = d["name"]
+    vgs = {}
+    for line in run("pvs", "--noheadings", "-o", "vg_name,pv_name", "--separator", ",", check=False).splitlines():
+        vg, _, pv = [x.strip() for x in line.partition(",")]
+        if vg and pv_disk.get(os.path.basename(pv)):
+            vgs.setdefault(vg, set()).add(pv_disk[os.path.basename(pv)])
+    for vg, ds in sorted(vgs.items()):
+        out.append({"name": vg, "kind": "lvm", "disks": sorted(ds)})
+    return out
+
+
+def describe():
+    tree = lsblk()
+    disks = machine_disks(tree)
+    make_read_only(disks)
+    tree = lsblk()  # the arrays and volume groups are now visible
+    disks = machine_disks(tree)
+    os.makedirs(RUN + "/mnt", exist_ok=True)
+    out = {"version": 1, "hostname": "", "firmware": "efi" if os.path.exists(SYS + "/firmware/efi") else "bios",
+           "cpus": sum(1 for l in read_file(PROC + "/cpuinfo").splitlines() if l.startswith("processor")),
+           "memoryMiB": 0, "tpm": os.path.exists(SYS + "/class/tpm/tpm0"), "disks": [], "arrays": arrays(tree, disks)}
+    for l in read_file(PROC + "/meminfo").splitlines():
+        if l.startswith("MemTotal:"):
+            out["memoryMiB"] = int(l.split()[1]) // 1024
+    for d in disks:
+        system, host, fstab = system_of(d, RUN + "/mnt")
+        needs = set()
+        for spec in fstab_specs(fstab):
+            needs |= device_names(spec, tree) - {d["name"]}
+        entry = {"name": d["name"], "bytes": int(d["size"]), "table": d.get("pttype") or "",
+                 "partitions": [{"name": n["name"], "fstype": n.get("fstype") or "", "parttype": (n.get("parttype") or "").lower()}
+                                for n in walk(d) if n.get("type") == "part"],
+                 "needs": sorted(needs)}
+        if system:
+            entry["system"] = system
+            out["hostname"] = out["hostname"] or host
+        out["disks"].append(entry)
+    try:
+        with open(RUN + "/export.json") as f:
+            out["export"] = json.load(f)
+    except (OSError, ValueError):
+        pass
+    json.dump(out, sys.stdout, indent=2, sort_keys=True)
+    print()
+
+
+class HashingReader:
+    """A file object that hashes what is read from it and counts the bytes."""
+
+    def __init__(self, f):
+        self.f, self.h, self.n = f, hashlib.sha256(), 0
+
+    def read(self, size=-1):
+        b = self.f.read(size)
+        self.h.update(b)
+        self.n += len(b)
+        return b
+
+
+def credentials():
+    lines = [] if sys.stdin.isatty() else sys.stdin.read().splitlines()
+    if len(lines) >= 2:
+        return lines[0].strip(), lines[1].strip()
+    return input("HMAC access key ID: ").strip(), getpass.getpass("HMAC secret access key: ").strip()
+
+
+def export(args):
+    if not NAME.match(args.disk):
+        sys.exit("the disk name %r is not a plain name such as sda" % args.disk)
+    tree = lsblk()
+    disks = {d["name"]: d for d in machine_disks(tree)}
+    if args.disk not in disks:
+        sys.exit("%s is not a disk of this machine (it is the boot image's own medium, or does not exist)" % args.disk)
+    path = "%s/%s" % (DEV, args.disk)
+    run("blockdev", "--setro", path)
+    if run("blockdev", "--getro", path).strip() != "1":
+        sys.exit("the kernel did not make %s read-only, so it is not read" % args.disk)
+    size = int(run("blockdev", "--getsize64", path).strip())
+    key_id, secret = credentials()
+    import boto3  # imported late: describe needs none of it
+    from boto3.s3.transfer import TransferConfig
+    s3 = boto3.client("s3", endpoint_url=args.endpoint, aws_access_key_id=key_id, aws_secret_access_key=secret)
+    # an upload has at most 10,000 parts, so a large disk needs larger parts
+    chunk = max(64 << 20, -(-size // 9000))
+    cfg = TransferConfig(multipart_threshold=64 << 20, multipart_chunksize=chunk, max_concurrency=4)
+    source, fmt = path, "raw"
+    if args.scratch:
+        out = os.path.join(args.scratch, args.object)
+        run("qemu-img", "convert", "-f", "raw", "-O", "qcow2", path, out)
+        source, fmt = out, "qcow2"
+    with open(source, "rb") as f:
+        r = HashingReader(f)
+        try:
+            s3.upload_fileobj(r, args.bucket, args.object, Config=cfg)
+        except Exception as e:  # the message of a client error names no key, but the type is enough to act on
+            sys.exit("the upload failed (%s)" % type(e).__name__)
+    if fmt == "raw" and r.n != size:
+        sys.exit("read %d bytes of a %d byte disk, so the upload is not the disk" % (r.n, size))
+    os.makedirs(RUN, exist_ok=True)
+    rec = {"disk": args.disk, "object": args.object, "format": fmt, "bytes": size, "sha256": r.h.hexdigest()}
+    with open(RUN + "/export.json", "w") as f:
+        json.dump(rec, f)
+    print("uploaded %s: %d bytes, sha256 %s" % (args.object, r.n, rec["sha256"]))
+
+
+def main():
+    p = argparse.ArgumentParser(prog="v2v-p2v")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("describe")
+    e = sub.add_parser("export")
+    e.add_argument("--disk", required=True)
+    e.add_argument("--endpoint", required=True)
+    e.add_argument("--bucket", required=True)
+    e.add_argument("--object", required=True)
+    e.add_argument("--scratch")
+    args = p.parse_args()
+    if args.cmd == "describe":
+        describe()
+    else:
+        export(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 const (
@@ -195,6 +195,18 @@ func defaultBootDisk(disks []SourceDisk, undetermined string) (int, string) {
 		return -1, undetermined + "; the largest disks are the same size, so size does not settle it either"
 	}
 	return best, BootDiskDefaultedBasis + ", because " + reason + "; give --boot-disk if another disk boots"
+}
+
+// NoRestorableDisk refuses a restore point that has no disk the plan would move: VBR lists none, or every disk is
+// under minRestoredDiskBytes. No boot disk option can work then, so the refusal offers none. It returns nil when
+// at least one disk is restorable.
+func NoRestorableDisk(machine, restorePointID string, disks []SourceDisk) error {
+	for _, d := range disks {
+		if d.SizeBytes >= minRestoredDiskBytes {
+			return nil
+		}
+	}
+	return help.Errorf("veeam-no-restorable-disk", machine, restorePointID, len(disks))
 }
 
 // ResolveBootDisk turns what the person gave for the boot disk into the name of one of the disks the plan
@@ -402,7 +414,13 @@ func (p Plan) checkVeeam() []error {
 	if data > maxDataDisks {
 		errs = append(errs, help.Errorf("plan-data-disks-over-12", data))
 	}
-	if boots != 1 {
+	if len(p.Disks) == 0 {
+		machine, rp := p.VM.Name, ""
+		if p.Backup != nil {
+			machine, rp = p.Backup.Machine, p.Backup.RestorePoint.ID
+		}
+		errs = append(errs, help.Errorf("veeam-no-restorable-disk", machine, rp, 0))
+	} else if boots != 1 {
 		if basis := p.bootDiskBasis(); basis != "" && boots == 0 {
 			errs = append(errs, help.Errorf("boot-disk-count-undetermined", boots, basis, diskList(p.Disks)))
 		} else {
@@ -440,6 +458,13 @@ func (p Plan) bootDiskBasis() string {
 	}
 	return p.Backup.BootDiskBasis
 }
+
+// VeeamMoveLimit is the most Veeam moves one VBR server feeds at once (P-11, B-110). VBR gives each published restore point
+// its own iSCSI port from 3260 up, so the VBR server must allow that many ports from the worker's subnet (#730).
+const VeeamMoveLimit = 2
+
+// iscsiFirstPort is the port VBR gives the first restore point it publishes.
+const iscsiFirstPort = 3260
 
 // veeamWarnings is what a person should know about a Veeam plan that is not refused.
 func (p Plan) veeamWarnings() []help.Message {
@@ -479,5 +504,6 @@ func (p Plan) veeamWarnings() []help.Message {
 	if p.Target.IP != "" {
 		warns = append(warns, help.New("plan-veeam-address-unchecked", p.Target.IP))
 	}
+	warns = append(warns, help.New("plan-veeam-iscsi-ports", VeeamMoveLimit, iscsiFirstPort, iscsiFirstPort+VeeamMoveLimit-1))
 	return append(warns, help.New("plan-mac-changes", "not reported by VBR"))
 }

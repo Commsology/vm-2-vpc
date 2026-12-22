@@ -23,7 +23,7 @@ import (
 
 	"github.com/masterzen/winrm"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // cnOnlyCert makes a self-signed certificate like the one Windows makes for WinRM: a Common Name and no Subject

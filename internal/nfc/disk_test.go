@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc/nfctest"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc/nfctest"
 )
 
 const diskPath = "[workload_share] vm-1/vm-1-000001.vmdk"

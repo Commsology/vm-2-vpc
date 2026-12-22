@@ -4,7 +4,7 @@
 #   tools/bundle.sh <archive.tar.gz>
 #
 # It reads bin/v2vd-linux-amd64 and bin/v2v-linux-amd64 (make v2vd v2v-linux), or the files named by V2VD and V2V.
-# The archive holds v2vd, v2v, install.sh, check-tagging.sh, v2vd.service, worker-image/build.sh, worker-image/build.yaml.tftpl and
+# The archive holds v2vd, v2v, install.sh, check-tagging.sh, v2vd.service, worker-image/build.sh, worker-image/build.yaml.tftpl, the four files of p2v-boot (the physical-machine boot image) and
 # SHA256SUMS, which lists every other file. Nothing else goes in: an env file never does, and an input named *.env is
 # refused, and so is a sources file: give it to the bundle's install.sh with --sources. See
 # docs/guide/install-without-internet.md and docs/guide/several-sources.md.
@@ -34,7 +34,7 @@ require_linux_amd64() {
 require_linux_amd64 "$V2VD"
 require_linux_amd64 "$V2V"
 
-for f in deploy/install.sh deploy/check-tagging.sh deploy/v2vd.service deploy/worker-image/build.sh deploy/worker-image/build.yaml.tftpl; do
+for f in deploy/install.sh deploy/check-tagging.sh deploy/v2vd.service deploy/worker-image/build.sh deploy/worker-image/build.yaml.tftpl deploy/p2v-boot/build.sh deploy/p2v-boot/v2v-p2v deploy/p2v-boot/v2v-p2v-setup deploy/p2v-boot/v2v-p2v-setup.service; do
   [ -f "$ROOT/$f" ] || { echo "missing $ROOT/$f" >&2; exit 1; }
 done
 
@@ -42,7 +42,7 @@ if command -v sha256sum >/dev/null; then SUM=sha256sum; else SUM="shasum -a 256"
 
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
-mkdir "$STAGE/worker-image"
+mkdir "$STAGE/worker-image" "$STAGE/p2v-boot"
 install -m 0755 "$V2VD" "$STAGE/v2vd"
 install -m 0755 "$V2V" "$STAGE/v2v"
 install -m 0755 "$ROOT/deploy/install.sh" "$STAGE/install.sh"
@@ -50,8 +50,12 @@ install -m 0755 "$ROOT/deploy/check-tagging.sh" "$STAGE/check-tagging.sh"
 install -m 0644 "$ROOT/deploy/v2vd.service" "$STAGE/v2vd.service"
 install -m 0755 "$ROOT/deploy/worker-image/build.sh" "$STAGE/worker-image/build.sh"
 install -m 0644 "$ROOT/deploy/worker-image/build.yaml.tftpl" "$STAGE/worker-image/build.yaml.tftpl"
+install -m 0755 "$ROOT/deploy/p2v-boot/build.sh" "$STAGE/p2v-boot/build.sh"
+install -m 0755 "$ROOT/deploy/p2v-boot/v2v-p2v" "$STAGE/p2v-boot/v2v-p2v"
+install -m 0755 "$ROOT/deploy/p2v-boot/v2v-p2v-setup" "$STAGE/p2v-boot/v2v-p2v-setup"
+install -m 0644 "$ROOT/deploy/p2v-boot/v2v-p2v-setup.service" "$STAGE/p2v-boot/v2v-p2v-setup.service"
 
-FILES="v2vd v2v install.sh check-tagging.sh v2vd.service worker-image/build.sh worker-image/build.yaml.tftpl"
+FILES="v2vd v2v install.sh check-tagging.sh v2vd.service worker-image/build.sh worker-image/build.yaml.tftpl p2v-boot/build.sh p2v-boot/v2v-p2v p2v-boot/v2v-p2v-setup p2v-boot/v2v-p2v-setup.service"
 (cd "$STAGE" && $SUM $FILES > SHA256SUMS)
 
 mkdir -p "$(dirname "$OUT")"

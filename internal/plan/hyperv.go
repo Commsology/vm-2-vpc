@@ -3,7 +3,7 @@ package plan
 import (
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // HyperV names the Hyper-V VM a Hyper-V plan moves. A plan never holds a credential: the host's login is in v2vd's settings.
@@ -28,7 +28,7 @@ func (p Plan) checkHyperV() []error {
 	if p.VM.MoRef != "" {
 		errs = append(errs, help.Errorf("plan-hyperv-names-vm"))
 	}
-	if p.Backup != nil || p.OVA != nil {
+	if p.Backup != nil || p.OVA != nil || p.Image != nil {
 		errs = append(errs, help.Errorf("plan-hyperv-names-other-source"))
 	}
 	if p.HyperV == nil || strings.TrimSpace(p.HyperV.VM) == "" {

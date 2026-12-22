@@ -30,7 +30,8 @@ import LoadError from '../components/LoadError';
 import StatusTag, { isActive, statusOf } from '../components/StatusTag';
 import { formatDuration, formatShortTime, isSet, moveSourceLabel } from '../format';
 import PageHeader from '../components/PageHeader';
-import { followLink, Link, navigate } from '../router';
+import { Link, navigate } from '../router';
+import { followNewPlanLink } from '../wizard';
 import { useExport } from './move/useExport';
 import { useSources } from '../sources';
 import { useDocumentTitle } from '../title';
@@ -164,7 +165,7 @@ export default function Moves() {
       {records === null && loadError === null && <InlineLoading description="Loading moves" />}
       {records !== null && records.length === 0 && (
         <p>
-          <strong>No moves yet</strong>. <Link href="/plan">Plan a move</Link>
+          <strong>No moves yet</strong>. <Link href="/plan" onFollow={followNewPlanLink}>Plan a move</Link>
         </p>
       )}
       {records !== null && records.length > 0 && (
@@ -221,7 +222,7 @@ export default function Moves() {
                     >
                       {`Export selected (${selectedRows.length})`}
                     </Button>
-                    <Button kind="primary" size="lg" href="/plan" renderIcon={Add} onClick={(e: React.MouseEvent<HTMLElement>) => followLink(e, '/plan')}>
+                    <Button kind="primary" size="lg" href="/plan" renderIcon={Add} onClick={(e: React.MouseEvent<HTMLElement>) => followNewPlanLink(e)}>
                       Plan a move
                     </Button>
                   </TableToolbarContent>

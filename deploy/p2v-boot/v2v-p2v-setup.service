@@ -1,0 +1,13 @@
+[Unit]
+Description=v2v boot image first-boot setup (login key, host keys, fingerprints)
+Before=ssh.service
+After=local-fs.target
+ConditionPathExists=/usr/local/sbin/v2v-p2v-setup
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/v2v-p2v-setup
+
+[Install]
+WantedBy=multi-user.target

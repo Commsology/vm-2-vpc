@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guesttrack"
+	"github.com/neil1taylor/vm-2-vpc/internal/guesttrack"
 )
 
 // The session the agent starts. It is the agent's own multiplexed system session, not the NT Kernel Logger that other
@@ -110,6 +110,7 @@ type Tracker struct {
 	reasons     []string
 	restarted   bool
 	last        Pass
+	confirmed   byte // the last pass the worker confirmed, kept in the state file
 	checkpoints []Checkpoint
 }
 
@@ -148,7 +149,7 @@ func Open(cfg Config) (*Tracker, error) {
 		if st.Lost {
 			t.lost("events were lost before the agent last stopped")
 		}
-		t.pos, t.baseline, t.checkpoints = st.Position, st.Baseline, st.Checkpoints
+		t.pos, t.baseline, t.checkpoints, t.confirmed = st.Position, st.Baseline, st.Checkpoints, st.Confirmed
 	}
 	stats, err := cfg.Session.Stats()
 	switch {
@@ -292,6 +293,28 @@ func (t *Tracker) Maintain() error {
 	return t.save()
 }
 
+// CatchUp brings the stamps up to date with every write that had completed when it was called. A write is marked only when
+// its event has been read from the session file, which happens at a pass, at Maintain (every 10 s) and when the session
+// flushes (every 5 s), so a block written a few seconds ago can differ from the copy and still be unmarked. The compare's
+// self-check calls this before it blames the tracker for such a block. It uses the same fence, flush and read as a pass, without
+// cutting a generation, and it fails when no event stamped after the call arrives in time, because then an earlier event may
+// still be missing.
+func (t *Tracker) CatchUp() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err := t.ensureSession(); err != nil {
+		return err
+	}
+	at := t.cfg.Now()
+	if err := t.waitForLaterEvent(at); err != nil {
+		return err
+	}
+	if !t.core.Ready(at) {
+		return errors.New("no disk event stamped after the catch-up began arrived in time, so an earlier write may still be missing")
+	}
+	return t.checkLosses()
+}
+
 // waitForLaterEvent reads the session until it has delivered an event stamped later than the cut, so no event stamped
 // before the cut is still on its way. Each round writes the fence and then flushes, in that order, because the fence's
 // own event sits in a session buffer until a flush; a fence stamped at the cut (the session's clock is coarser than the
@@ -380,7 +403,7 @@ func (t *Tracker) Untrusted(disk uint8) bool { return t.core.Untrusted(int(disk)
 
 func (t *Tracker) save() error {
 	st := t.core.Export()
-	st.Position, st.Baseline, st.Lost, st.Checkpoints = t.pos, t.baseline, t.forceNext, t.checkpoints
+	st.Position, st.Baseline, st.Lost, st.Checkpoints, st.Confirmed = t.pos, t.baseline, t.forceNext, t.checkpoints, t.confirmed
 	return SaveState(t.cfg.Dir, st)
 }
 
@@ -390,4 +413,30 @@ func (t *Tracker) Close(checkpoints []Checkpoint) error {
 	defer t.mu.Unlock()
 	t.checkpoints = checkpoints
 	return t.save()
+}
+
+// Confirmed is the generation of the last pass the worker confirmed, 0 when none. It is kept in the state file, so an agent
+// that restarted finds it.
+func (t *Tracker) Confirmed() byte {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.confirmed
+}
+
+// SetConfirmed keeps the generation of a pass the worker confirmed. Zero says nothing is confirmed, as a first copy does.
+func (t *Tracker) SetConfirmed(g byte) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.confirmed = g
+	return t.save()
+}
+
+// Dirty is how many bytes of disk i (the index in Config.Disks) carry the current generation: what was written since the
+// last pass raised it, which the next pass will send.
+func (t *Tracker) Dirty(i int) uint64 { return t.core.Dirty(i) }
+
+// MarkedSince says whether the next pass would copy block of disk i, given the generation of the last confirmed pass, as
+// the tracker stands now. The compare asks it of each block that differs.
+func (t *Tracker) MarkedSince(i int, block uint64, confirmed byte) bool {
+	return t.core.Marked(i, block, confirmed, Next(t.core.Generation()))
 }

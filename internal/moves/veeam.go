@@ -5,12 +5,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/engine"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vbr"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/engine"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestos"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/vbr"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // The size a Veeam plan with no --profile asks for, because VBR reports no CPU or memory: what the B-6 backups ran on.
@@ -139,6 +140,14 @@ func (d Deps) proposeVeeam(ctx context.Context, req ProposeRequest) (plan.Plan, 
 	if err != nil {
 		return plan.Plan{}, nil, err
 	}
+	family, named, err := veeamGuestFamily(rp.GuestOSFamily, req.GuestFamily)
+	if err != nil {
+		return plan.Plan{}, nil, err
+	}
+	if named {
+		notes = append(notes, help.New("plan-veeam-guest-family-named", family))
+	}
+	rp.GuestOSFamily = family
 	profile := req.Profile
 	if profile == "" {
 		cpu, memGB := defaultVeeamCPU, defaultVeeamMemoryGB
@@ -170,6 +179,9 @@ func (d Deps) proposeVeeam(ctx context.Context, req ProposeRequest) (plan.Plan, 
 	for _, vd := range vdisks {
 		disks = append(disks, plan.SourceDisk{Name: vd.Name, SizeBytes: vd.Capacity})
 	}
+	if err := plan.NoRestorableDisk(rp.Name, rp.ID, disks); err != nil {
+		return plan.Plan{}, nil, err
+	}
 	bootDisk := ""
 	if req.BootDisk != "" {
 		if bootDisk, err = plan.ResolveBootDisk(req.BootDisk, disks); err != nil {
@@ -193,9 +205,7 @@ func (d Deps) proposeVeeam(ctx context.Context, req ProposeRequest) (plan.Plan, 
 		if stockImage, err = pickVeeamStockImage(images, rp.GuestOSFamily); err != nil {
 			return plan.Plan{}, nil, err
 		}
-		if !strings.EqualFold(rp.GuestOSFamily, "windows") {
-			notes = append(notes, help.New("plan-veeam-stock-image-assumed", stockImage))
-		}
+		notes = append(notes, help.New("plan-veeam-stock-image-assumed", stockImage, strings.Join(veeamImageChoices(images, rp.GuestOSFamily), ", ")))
 	}
 	workerImage, workerPrebuilt := d.prebuiltWorkerChoice(req.WorkerImage, req.WorkerPrebuilt)
 	if workerImage == "" {
@@ -212,7 +222,7 @@ func (d Deps) proposeVeeam(ctx context.Context, req ProposeRequest) (plan.Plan, 
 		disks,
 		plan.Choices{Region: region, Zone: sn.Zone, ResourceGroup: sn.ResourceGroup, VPC: sn.VPC, Subnet: sn.Name, IP: req.IP,
 			Name: name, BootDisk: bootDisk, Profile: profile, Firmware: req.Firmware, StockImage: stockImage, SSHKey: req.SSHKey, Licence: req.Licence, AcceptDoubleCharge: req.AcceptDoubleCharge,
-			Worker: plan.Worker{Profile: workerProfile, Image: workerImage, BootGB: workerBootGB, Prebuilt: workerPrebuilt}})
+			Worker: plan.Worker{Profile: workerProfile, Image: workerImage, BootGB: workerBootGB, Prebuilt: workerPrebuilt, Subnet: strings.TrimSpace(req.WorkerSubnet)}})
 	p.Backup.Malware.Reason = req.MalwareReason
 	p.Target.Tags = req.Tags
 	p.Target.SecurityGroups, p.Worker.SecurityGroups = copyList(req.SecurityGroups), workerGroups(req)
@@ -247,6 +257,46 @@ func (d Deps) proposeVeeam(ctx context.Context, req ProposeRequest) (plan.Plan, 
 	return p, append(notes, p.Warnings()...), nil
 }
 
+// veeamImageChoices lists, for the plan's warning, the stock image the tool would take for each operating system and
+// version of the guest's family that the region has: Windows Server for a Windows backup, every Linux distribution
+// for a Linux one. VBR does not report the version, so the operator picks from this list with --stock-image.
+func veeamImageChoices(images []vpc.Image, family string) []string {
+	windows := strings.EqualFold(family, "windows")
+	names := make([]string, len(images))
+	for i, im := range images {
+		names[i] = im.Name
+	}
+	seen := map[guestos.OS]bool{}
+	var out []string
+	for _, n := range names {
+		os, ok := guestos.FromImage(n)
+		if !ok || seen[os] || (os.System == "windows-server") != windows {
+			continue
+		}
+		seen[os] = true
+		if best, ok := guestos.PickImage(names, os); ok {
+			out = append(out, best)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ImagesThatFit is veeamImageChoices as images, for a list that lets the reader choose: the stock image for each
+// operating system and version of the family, sorted by name.
+func ImagesThatFit(images []vpc.Image, family string) []vpc.Image {
+	var out []vpc.Image
+	for _, n := range veeamImageChoices(images, family) {
+		for _, im := range images {
+			if im.Name == n {
+				out = append(out, im)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // pickVeeamStockImage chooses the stock image of a Veeam plan. A Windows backup gets the newest IBM Windows Server
 // image. VBR does not say which Linux distribution a backup holds, so a Linux backup gets the newest Ubuntu image, the
 // one that carries no licence charge; the move reads the guest's distribution from the presented disks before it
@@ -262,4 +312,24 @@ func pickVeeamStockImage(images []vpc.Image, family string) (string, error) {
 		return n, nil
 	}
 	return "", help.Errorf("plan-no-image-found", "VBR does not say which Linux distribution the backup holds and the region has no available Ubuntu stock image to assume; give the stock image")
+}
+
+// veeamGuestFamily decides the guest family of a Veeam plan: VBR's when it reports linux or windows, otherwise the one
+// the reader named. named is true when the reader's word was used, which nothing checks against the backup. A word
+// that is neither linux nor windows, or that differs from what VBR reports, is refused.
+func veeamGuestFamily(reported, given string) (family string, named bool, err error) {
+	given = strings.ToLower(strings.TrimSpace(given))
+	if given != "" && given != "linux" && given != "windows" {
+		return "", false, help.Errorf("plan-guest-family-invalid", given)
+	}
+	switch {
+	case strings.EqualFold(reported, "linux"), strings.EqualFold(reported, "windows"):
+		if given != "" && !strings.EqualFold(given, reported) {
+			return "", false, help.Errorf("plan-veeam-guest-family-differs", reported, given)
+		}
+		return reported, false, nil
+	case given == "":
+		return "", false, help.Errorf("plan-veeam-guest-family-unknown", reported)
+	}
+	return given, true, nil
 }

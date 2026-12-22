@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // bmPlan is a bare metal plan that passes every static check: an Ubuntu 24.04 guest with a boot disk and one data
@@ -364,7 +364,7 @@ func TestBareMetalSettingsAreChecked(t *testing.T) {
 	}
 	p := bmPlan()
 	p.Target.BareMetal.BiosToUEFI = BiosConvert
-	wantCode(t, p, "bm-bios-to-uefi-not-built")
+	wantNoCode(t, p, "bm-bios-to-uefi-not-built")
 	p = bmPlan()
 	p.Target.BareMetal.BiosToUEFI = "maybe"
 	wantCode(t, p, "bm-setting-value-unknown")
@@ -511,4 +511,50 @@ func TestBareMetalPlanRefusesTwoDisksWithOneName(t *testing.T) {
 	p := bmPlan()
 	p.Disks[1].Name = "disk0"
 	wantCode(t, p, "bm-disk-name-duplicate")
+}
+
+func biosConvertPlan(system, version string) Plan {
+	p := bmPlan()
+	p.Guest.Firmware = "bios"
+	p.Guest.OSSystem, p.Guest.OSVersion = system, version
+	p.Target.BareMetal.BiosToUEFI = BiosConvert
+	return p
+}
+
+// A BIOS guest with convert is let through (D355), and the same guest with refuse keeps its refusal where the check finds
+// the firmware (the after-first-copy step), so the plan itself does not change for it.
+func TestAPlanMayConvertABiosGuestOfADebianFamilySystem(t *testing.T) {
+	for _, g := range [][2]string{{"ubuntu", "24.04"}, {"ubuntu", "22.04"}, {"debian", "12"}} {
+		p := biosConvertPlan(g[0], g[1])
+		p.Target.BareMetal.NICDriver = NICNewerKernel
+		if errs := p.Check("10.0.0.0/24"); len(errs) != 0 {
+			t.Errorf("%v refused: %v", g, errs)
+		}
+	}
+}
+
+// The conversion installs shim and GRUB with dpkg from packages fetched from the guest's own sources, so it is for the
+// systems that use them (D356). A guest of another system keeps the BIOS refusal text.
+func TestConvertIsRefusedForASystemWithoutDebianPackages(t *testing.T) {
+	p := biosConvertPlan("rhel", "9")
+	p.Target.StockImage = "ibm-redhat-ai-9-4-minimal-amd64-1"
+	wantCode(t, p, "bm-uefi-convert-needs-apt")
+	efi := biosConvertPlan("rhel", "9")
+	efi.Guest.Firmware = "efi"
+	wantNoCode(t, efi, "bm-uefi-convert-needs-apt")
+}
+
+// The new EFI partition goes after the guest's partitions, in the drive's space beyond the disk (D357), so the drive
+// must hold the disk and 513 MiB.
+func TestConvertNeedsRoomOnTheBootDriveForTheEFIPartition(t *testing.T) {
+	p := biosConvertPlan("ubuntu", "24.04")
+	p.Disks[0].SizeBytes, p.Disks[0].CapacityGB = 480_000_000_000-(400<<20), 447
+	p.Target.BareMetal.Disks[0].DriveGB = 480
+	wantCode(t, p, "bm-uefi-no-room")
+	p.Disks[0].SizeBytes, p.Disks[0].CapacityGB = 100*gib, 100
+	wantNoCode(t, p, "bm-uefi-no-room")
+	efi := biosConvertPlan("ubuntu", "24.04")
+	efi.Guest.Firmware = "efi"
+	efi.Disks[0].SizeBytes, efi.Disks[0].CapacityGB = 480_000_000_000-(400<<20), 447
+	wantNoCode(t, efi, "bm-uefi-no-room")
 }

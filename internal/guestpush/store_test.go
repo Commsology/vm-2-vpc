@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 func TestStoreKeepsTheMovesFileOwnerOnlyAndOffersItWithItsInstallCommand(t *testing.T) {

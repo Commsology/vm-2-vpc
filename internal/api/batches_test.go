@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/runner"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/runner"
 )
 
 const oneVM = `{"vms":[{"vm":"app01","subnet":"sn-1","ip":"10.1.0.20","wave":2}]}`

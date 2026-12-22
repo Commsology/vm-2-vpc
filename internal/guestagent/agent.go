@@ -1,5 +1,5 @@
 // Package guestagent is the command loop of the agent that runs inside a Linux guest being moved warm (spec
-// docs/specs/2026-12-04-warm-agent.md, 7.1 and 8.3). It dials the worker, runs each command the worker sends (the first
+// the warm-agent spec, 7.1 and 8.3). It dials the worker, runs each command the worker sends (the first
 // copy, a pass, a compare, the stop of the source, a release) by calling guesttrack, guestcopy, guestcompare and
 // guestcutover, and reports progress and the end of each command on the control stream.
 //
@@ -13,17 +13,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcopy"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestcutover"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guesttrack"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestcutover"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guesttrack"
 )
 
 // Tracker is the write tracker as the agent uses it; *guesttrack.Tracker is the real one.
@@ -52,6 +54,15 @@ type Config struct {
 	FinalMapper guestcopy.FSMapper
 	// Tracker starts the write tracker for the disks, in plan order. Nil, or a nil answer, means every pass is a compare.
 	Tracker func(disks []guesttrack.Disk) Tracker
+	// FinalSources, when set, gives the sources the final pass reads in place of the raw disks. It is called when the final pass
+	// begins, before the tracker cuts its generation, with the planned disks in plan order and their raw sources; it returns the
+	// source of each disk and a function that releases whatever it made. The Windows agent makes its shadow copies here, so every
+	// write before the shadow copy is before the cut and in the pass (spec 7.1). An error abandons the pass, and release is
+	// not called for sources that were never made.
+	FinalSources func(ctx context.Context, disks []guestcopy.Disk, raw []io.ReaderAt) ([]io.ReaderAt, func(), error)
+	// FinalNotes, when set, is read once after a final pass that was made: the lines it returns go in the report as Notes, for the
+	// move's log. The Windows agent says there that its final shadow copy was asked for twice (#872).
+	FinalNotes func() []string
 	// NewCutover makes the Cutover that stops the source, given the agent's final pass and the addresses the fence lets
 	// through. guestcutover.NewSystem is the real one.
 	NewCutover func(final guestcutover.Final, allow []string) (*guestcutover.Cutover, error)
@@ -76,12 +87,20 @@ type state struct {
 	disks   []guestcopy.Disk
 	srcs    []*guestlink.Source
 	tracker Tracker
-	sender  *guestcopy.Sender
-	final   *guestcutover.FinalPass
-	data    []net.Conn
+	// trackerLost is set when the state was built by a command after the first copy and the tracker holds no confirmed pass; the
+	// next pass reports it and clears it.
+	trackerLost bool
+	sender      *guestcopy.Sender
+	final       *guestcutover.FinalPass
+	data        []net.Conn
 	// untrusted is the disks on which a compare found a write the tracker never marked (D254): every later pass on them is a
 	// compare. It is read by the final pass, and written by the compare, one command at a time.
 	untrusted map[uint8]bool
+	// readThrough is, for each disk, the blocks in use when the disk was last read whole, by the first copy or by a compare: the
+	// worker's copy holds what the disk held there then. A nil list, as after an agent restart, says nothing is known. A block
+	// given out after that and never written differs from the copy without a write to mark (#941), so the compare's check of the
+	// tracker covers only the blocks in both this list and the list in use now.
+	readThrough [][]guestcopy.Extent
 }
 
 func (s *state) close() {
@@ -137,6 +156,11 @@ func (a *Agent) now() time.Time {
 		return a.cfg.Now()
 	}
 	return time.Now()
+}
+
+// announced is the Mapper with a line in the log for each filesystem it lists, saying how its regions were found.
+func (a *Agent) announced(step string) guestcopy.FSMapper {
+	return guestcopy.Announced{Inner: a.cfg.Mapper, Step: step, Say: func(line string) { a.logf("%s", line) }}
 }
 
 func (a *Agent) logf(format string, args ...any) {
@@ -206,7 +230,7 @@ func (a *Agent) serve(ctx context.Context, c net.Conn) {
 		if cmd.Op == guestlink.OpRelease {
 			// a release answers at once, even while a stop is held: the cutover decides under its own lock
 			rep := a.cut.Handle(cctx, cmd, nil)
-			send(guestlink.Update{Report: rep, Done: true, Error: rep.Error})
+			send(guestlink.Update{Report: rep, Done: true, Error: rep.Error, Release: true})
 			continue
 		}
 		bmu.Lock()
@@ -265,6 +289,17 @@ func (a *Agent) check() (guestlink.Report, error) {
 
 // stop runs the cutover's stop. A server that cannot be made ready is reported as abandoned, because nothing was held.
 func (a *Agent) stop(ctx context.Context, cmd guestlink.Command, send func(guestlink.Update)) guestlink.Report {
+	// A source with a volume that holds BitLocker data is refused before the disks are prepared and before anything is fenced,
+	// held or sent (D389): the earlier passes copied encrypted blocks and the final pass would read readable ones.
+	if a.cfg.System != nil {
+		if errs := guestlink.BitLockerRefusals(a.cfg.System()); len(errs) > 0 {
+			msgs := make([]string, len(errs))
+			for i, e := range errs {
+				msgs[i] = e.Error()
+			}
+			return guestlink.Report{Abandoned: true, Error: strings.Join(msgs, "; ")}
+		}
+	}
 	a.mu.Lock()
 	_, err := a.ensure(ctx, cmd.Planned, false)
 	a.mu.Unlock()
@@ -281,7 +316,30 @@ func (a *Agent) finalRun(ctx context.Context) (guestlink.Report, error) {
 	if a.st == nil {
 		return guestlink.Report{}, errors.New("the agent has no disks prepared for a final pass")
 	}
-	return a.runPass(ctx, a.st)
+	if a.cfg.FinalSources != nil {
+		raw := make([]io.ReaderAt, len(a.st.srcs))
+		for i, f := range a.st.srcs {
+			raw[i] = f
+		}
+		srcs, release, err := a.cfg.FinalSources(ctx, a.st.disks, raw)
+		if err != nil {
+			return guestlink.Report{}, err
+		}
+		defer release()
+		if len(srcs) != len(a.st.final.Disks) {
+			return guestlink.Report{}, fmt.Errorf("the final pass was given %d sources for %d disks", len(srcs), len(a.st.final.Disks))
+		}
+		for i := range srcs {
+			live := a.st.final.Disks[i].Src
+			a.st.final.Disks[i].Src = srcs[i]
+			defer func() { a.st.final.Disks[i].Src = live }()
+		}
+	}
+	rep, err := a.runPass(ctx, a.st)
+	if err == nil && a.cfg.FinalNotes != nil {
+		rep.Notes = a.cfg.FinalNotes()
+	}
+	return rep, err
 }
 
 // ensure makes the state for the plan's disks when there is none, or when fresh asks for a new one. A guest that lacks a
@@ -366,6 +424,11 @@ func (a *Agent) ensure(ctx context.Context, planned []uint64, fresh bool) (*stat
 			_ = st.tracker.SetConfirmed(0)
 		} else if g, err := st.tracker.Confirmed(); err == nil {
 			fp.Confirmed = g
+		}
+		// A tracker loaded after the first copy is a new one: a reboot removed the pinned tracker, and what was written since the
+		// last pass was marked by nothing (#940, D461).
+		if f, ok := st.tracker.(interface{ Fresh() bool }); ok && !fresh {
+			st.trackerLost = f.Fresh()
 		}
 	}
 	for i, d := range ordered {

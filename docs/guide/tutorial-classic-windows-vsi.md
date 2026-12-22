@@ -1,8 +1,8 @@
 # Move a Windows Classic server to IBM Cloud VPC with v2v
 
-Plan with the v2v command, start in the web interface, and watch a cold move of a Windows Server 2022 Classic server into a VPC server.
+Plan with the v2v command, start in the web interface, and watch a cold move of a Windows Server 2022 Classic server into a VPC server. The last part of the page moves the same server warm, from the command line.
 
-Time: 1 hour 15 minutes, including the wait for the move. The move took about 57 minutes for a server with two disks that total 200 GiB.
+Time: 1 hour 15 minutes for the cold move, including the wait. The move took about 57 minutes for a server with two disks that total 200 GiB. The warm part takes about 1 hour: its move took 28 minutes 48 seconds.
 
 By the end you have a VPC virtual server that holds the same C: and E: drives as the Classic virtual server, with the same files. You also know that the tool powers the Classic server off, how to read the new Administrator password, and how to start the Classic server again.
 
@@ -147,27 +147,31 @@ mkdir -p plans
 v2v plan --source classic-vsi --vm 160612158 --subnet v2v-lab-subnet --security-group v2v-lab-sg --ssh-key v2v-lab-key --worker-prebuilt --tag project:vsphere-2-vpc -o plans/classic-win1.yaml
 ```
 
-The output lists the warnings and the line that names the plan file. The tool printed these lines in one run. The plan has two disks, because it leaves out the 2 GB paging-file disk and the 64 MB configuration disk. The warning about the capture prints 215 GB because the tool prints decimal gigabytes; that is the same amount as the 200 GiB of the two disks. The plan reads the server by image and names the stock image `ibm-windows-server-2022-full-standard-amd64-43`, which carries the licence of the new server:
+The output lists the warnings and the line that names the plan file. The tool printed these lines on 17 December 2026, with twelve warnings. The page writes the SSH key of the lab as `v2v-lab-key`, the plan file with a short path, and the card addresses as `<MAC address>`. The plan has two disks, because it leaves out the 2 GB paging-file disk and the 64 MB configuration disk. The warning about the capture prints 215 GB because the tool prints decimal gigabytes; that is the same amount as the 200 GiB of the two disks. The plan reads the server by image and names the stock image `ibm-windows-server-2022-full-standard-amd64-44`, which carries the licence of the new server. The warning about the Administrator password names both passwords and says to try the VPC one first:
 
 ```
 warning: the Classic server v2v-lab-win.v2v.lab keeps billing, with its licence, until its owner cancels it in Classic; the tool never cancels it, and VPC bills the new server's own licence from its stock image, so the server is paid for twice until you cancel the Classic one (note-classic-double-licence)
 warning: the Classic server v2v-lab-win.v2v.lab is shut down, captured and powered off again by the tool; Classic starts it by itself when the capture ends, and anything it writes between the end of the capture and the second power off is lost, because the image holds the disks as they were when the capture began (note-classic-image-write-loss)
 warning: the Classic server v2v-lab-win.v2v.lab is off from its shutdown until the new server runs: the capture of its 215 GB of disks takes it down for about 4 to 6 minutes, the tool then powers it off again, Classic exports the image (at most about 64 minutes at 56 MB/s) and the worker downloads and converts it (at most about 72 minutes at 50 MB/s); the capture time and the two rates were measured once on a Windows Server 2022 server (S-515) and are an upper bound for the copy, because the image holds only the used part of a disk (note-classic-image-stop)
 warning: reading the Classic server v2v-lab-win.v2v.lab by image makes an image template in the Classic account and a bucket in the Object Storage instance for the length of the move; both are deleted when the move ends and bill for storage until then (note-classic-image-cost)
-warning: the Administrator password of the new server for v2v-lab-win.v2v.lab is a new one: Classic's password no longer works. VPC sets a random one at first boot, which only the private key that matches the SSH key v2v-lab-key can read, with ibmcloud is instance-initialization-values; keep that private key (note-classic-windows-password)
-warning: the clock of the new Windows server for v2v-lab-win.v2v.lab can start several hours ahead (it was 6 hours ahead in one move, a Classic zone against VPC's UTC); set the time zone, then the time, before the server takes part in anything that depends on it (note-classic-windows-clock)
-warning: the new server's card gets a MAC address VPC chooses (the source's: <MAC address of the private card>, <MAC address of the public card>); Linux network settings that name the old address are rewritten, but software licensed to a MAC address must be licensed again (plan-mac-changes)
+warning: which Administrator password the new server for v2v-lab-win.v2v.lab accepts was not the same in every lab run, so do not assume one: try first the password that VPC sets at first boot, which the private key of the SSH key v2v-lab-key reads with ibmcloud is instance-initialization-values (it was the one accepted on 3 of 3 servers in the latest run); if it is rejected, try the password that Classic records for the source (it was the one accepted on a server of an earlier run, where VPC's was rejected). Keep the private key either way (note-classic-windows-password)
+warning: the clock of the new Windows server for v2v-lab-win.v2v.lab can start several hours ahead (it was 6 hours ahead in the proving run, a Classic zone against VPC's UTC); set the time zone, then the time, before the server takes part in anything that depends on it (note-classic-windows-clock)
+warning: the Classic API does not report whether server v2v-lab-win.v2v.lab starts by BIOS or UEFI, so the plan could not read it and records BIOS; the new server's profile, and the plan's refusal of a bare metal target left at biosToUefi refuse, rest on that; the move reads the copied disk after the first copy, and for a bare metal target a disk that already has an EFI system partition with a boot loader is left as it is, so for a server that may already boot by UEFI set target.bareMetal.biosToUefi to convert (plan-classic-firmware-assumed)
+warning: the new server's card gets a MAC address VPC chooses (the source's: <MAC address>, <MAC address>); Linux network settings that name the old address are rewritten, but software licensed to a MAC address must be licensed again (plan-mac-changes)
+warning: the confirm step reaches the new server for v2v-lab-win.v2v.lab from the control server on remote desktop (tcp 3389) or WinRM (tcp 5985) and waits until one answers, so the security group v2v-lab-sg of the new server must allow tcp 3389 or tcp 5985 from the control server; if it does not, the step waits for the whole boot time and then fails. The tool does not check the rules (plan-confirm-reach)
 warning: the Classic server has a swap disk, device 1 (160612158-SWAP), which the plan leaves out: an image holds no data of it, and the new server makes its own paging space (note-classic-swap-left)
 warning: the Classic server has a configuration disk, device 7 (v2v-lab-win - Metadata, 64 MB), which the plan leaves out: VPC makes its own configuration disk for the new server, so it is not copied (note-classic-config-disk-left)
 warning: Classic reports the boot disk of the Classic server as 100 GB, but the real disk is a little larger, so the new boot volume is 101 GB; the other volumes keep the size Classic reports (note-classic-boot-volume-larger)
 wrote plans/classic-win1.yaml: move v2v-lab-win to v2v-lab-win on cx3d-2x5, 2 disks
 ```
 
-A plan made now also prints a warning with the code `note-classic-windows-reach`: the confirm step reaches the new Windows server from the control server on remote desktop (TCP 3389) or WinRM (TCP 5985) and waits until one answers, so the security group of the new server must allow one of them from the control server. The tool does not check the rules.
+The ninth warning has the code `plan-confirm-reach`: the confirm step reaches the new Windows server from the control server on remote desktop (TCP 3389) or WinRM (TCP 5985) and waits until one answers, so the security group of the new server must allow one of them from the control server. The tool does not check the rules. Add them before the move, as in the set-up page.
 
 The plan shuts the Classic server down, so a person who uses it loses it for the length of the move. The third warning gives the time: the capture takes the server down for about 4 to 6 minutes, and the export and the download follow. The server stays off from its shutdown until the new server runs, because the tool powers it off again when Classic starts it after the capture. [Check a plan to move a Classic server with v2v on IBM Cloud](classic-moves.md) explains each warning.
 
 ## Step 4: Open the saved plan and start the move
+
+Steps 4 to 9 and their screenshots are from the cold runs of 5 to 13 December 2026, and were not made again for the plan output of Step 3. A plan made now has one warning more than the screenshots show: the Classic API does not report whether the server starts by BIOS or UEFI, so the plan records BIOS and says so. The stock image is now `-44`.
 
 Select **Saved plans** in the navigation of the web interface. The page lists the plans newest first. The plan from Step 3 is the first row, with source `classic-vsi`. Select **Check again** in the first row. `v2vd` checks the plan against the account as it is now. The page shows "No reason to refuse" and then lists the warnings.
 
@@ -176,6 +180,12 @@ Select **Saved plans** in the navigation of the web interface. The page lists th
 ![Under the first plan, a notice says no reason to refuse and v2vd would accept this plan now. The warnings follow, starting with the double licence warning.](images/classic-windows-vsi-04-plan-check.png)
 
 Select **Open** in the first row. The page opens the plan at the **Review** step, with the new server's name, profile, stock image, licence, SSH key, security groups and worker, and the two disks. The **Summary** panel counts the disks, the refusals and the warnings. Select **Next**. The **Start** step shows the mode, which is the plan's and cannot change here, and lists the warnings. Select **Start move**. This shuts down the Classic server for the whole copy.
+
+The pictures show the **Review** and **Start** steps for this server, as they looked on 13 December 2026. The Review step names the way the disks are read, by capturing an image and exporting it to Object Storage. The **Summary** panel shows 2 disks, 0 refusals and 11 warnings. The **Start move** button is below the settings, and the move was not started from these pages.
+
+![The Review step of Plan a move lists the Classic server v2v-lab-win, cold mode, subnet v2v-lab-subnet, profile cx3d-2x5, the stock image for Windows Server 2022 and two disks. The Summary panel shows 2 disks, 0 refusals and 11 warnings.](images/classic-windows-vsi-05-review.png)
+
+![The Start step of Plan a move repeats the settings of the move of v2v-lab-win and states that v2vd creates a temporary worker server, copies 2 disks and deletes the worker when it is done.](images/classic-windows-vsi-06-start-move.png)
 
 The page opens the move page for the new move, `eb613506`, with the status `running`.
 
@@ -204,7 +214,7 @@ The output names the image and the bucket after the move id. Classic shows the t
 [
 	{
 		"createDate": "2026-12-05T06:44:49-06:00",
-		"id": 13295004,
+		"id": 00000003,
 		"name": "v2v-eb613506-img"
 	}
 ]
@@ -275,13 +285,13 @@ note: the guest's disk holds Windows Server 2022, matching the stock image ibm-w
 
 ## Step 7: Check the new server
 
-The new server's Administrator password is a new one. VPC sets a random password at first boot, and only the private key that matches the SSH key on the server can read it. Read it with the key file of the SSH key `v2v-lab-key`:
+Try both passwords, the VPC one first. Which Administrator password the new server accepts was not the same in every proving run, so do not assume one. VPC sets a random password at first boot, and only the private key that matches the SSH key on the server can read it. It was the password accepted on 6 of 6 new servers in the two latest runs (17 December 2026), and Classic's password was rejected on each of the 4 servers where it was tried alone. Read the VPC password with the key file of the SSH key `v2v-lab-key`:
 
 ```sh
 ibmcloud is instance-initialization-values v2v-lab-win --private-key @v2v-lab-key
 ```
 
-The output lists the key and the encrypted password, and a `Password` row with the clear password. Keep that password and the private key; the Classic password no longer works.
+The output lists the key and the encrypted password, and a `Password` row with the clear password. Keep that password and the private key. If the server rejects it, try the password that Classic records for the source (`ibmcloud sl vs credentials 160612158`): on one server of an earlier run the new server kept it and rejected the password that VPC sets. The output of this command is not quoted on this page, because it holds the password. If both are rejected in the first minute after the confirm step ended, wait and try again: in a run on 17 December 2026 both were rejected 10 seconds after the confirm step ended and the VPC password was accepted at 20:58:30, because Cloudbase-Init had not set the password yet.
 
 Sign in as `Administrator` with the password, by remote desktop on port 3389 or in a PowerShell session on the server, from a host that the security group lets in. The new server has no floating IP; reach its private address from the control server, with an SSH tunnel as in Step 1 (`ssh -N -L 3389:<new server address>:3389 -i v2v-lab-key ubuntu@<control server address>`), and sign in at `localhost:3389`. Run the command in PowerShell on the new server. It prints the host name, the system, the time, the checksums of the files written on the Classic server, the drives, the card's address, and the Xen services:
 
@@ -400,6 +410,409 @@ xenagent Running
 ```
 
 Two copies of the guest now run, one in Classic and one in VPC, because this step started the Classic server by hand. Power the Classic server off again when the comparison is done.
+
+## Step 9: Cancel a move and check that the Classic server comes back
+
+A move that you cancel, or that fails, before the new server exists removes what it made and starts the Classic server on its own system again. This step shows that with a cancel. Run it before the move of Step 4, or after you have deleted the new server (see Next steps), because a move is refused while a VPC server named `v2v-lab-win` exists. The Classic server must be running.
+
+Start a move from a plan, and wait until the status shows the step `5-capture` as `running`. At that step Classic has shut the server down and is capturing its image. Then cancel the move:
+
+```sh
+v2v move start --cold plans/classic-win1.yaml
+v2v move cancel <your move id>
+```
+
+The cancel command answers at once, and the move ends about 20 seconds later (in the run: cancel at 08:39:00 UTC, status `fell-back` at the next check):
+
+```
+move b3af3110: cancel accepted; v2vd removes what the move made and then stops, except a move whose new server passed its confirm step, which keeps the server and finishes. Follow it with: v2v move status b3af3110
+```
+
+The status of the move is `fell-back`. The capture step ended with `context canceled`, and every resource the move made is `deleted`:
+
+```
+move b3af3110 of v2v-lab-win: fell-back
+steps:
+  1-plan-check   4s
+  2-worker       2m33s
+  3-volumes      2m41s
+  4-attach       17s
+  5-stop-source  18s
+  5-capture      2m23s  failed: context canceled
+  11-finish      12s
+resources:
+  ssh-key   v2v-b3af3110-key             deleted
+  volume    v2v-b3af3110-worker-boot     deleted
+  volume    v2v-b3af3110-worker-scratch  deleted
+  reserved-ip v2v-b3af3110-worker-ip       deleted
+  instance  v2v-b3af3110-worker          deleted
+  volume    v2v-b3af3110-boot            deleted
+  volume    v2v-b3af3110-data0           deleted
+  instance  v2v-b3af3110-tmp             deleted
+error at 5-capture: the move was cancelled
+```
+
+In this run the move ended with two warnings, because Classic was still working on the capture: it refused the tool's power on (`HTTP 500 ... The requested action cannot be performed while there is an active transaction`), and it refused to delete the image template (`v2v-b3af3110-img`) for the same reason. The Classic server stayed halted. Check, and when `getActiveTransactions` lists nothing, start it and delete the template yourself:
+
+```sh
+ibmcloud sl call-api SoftLayer_Virtual_Guest getPowerState --init 160612158
+ibmcloud sl call-api SoftLayer_Virtual_Guest getActiveTransactions --init 160612158
+ibmcloud sl call-api SoftLayer_Virtual_Guest powerOn --init 160612158
+ibmcloud sl call-api SoftLayer_Account getBlockDeviceTemplateGroups --mask "id,name"
+ibmcloud sl call-api SoftLayer_Virtual_Guest_Block_Device_Template_Group deleteObject --init <template id>
+```
+
+In the run the halted server had no active transaction about 3 minutes after the cancel, the power on returned `true` and the Classic server answered on remote desktop and WinRM within 90 seconds. The delete of the template returned a Classic transaction, and the template list was empty afterwards. The bucket of the move (`v2v-b3af3110-...`) was gone from the Object Storage instance. The file checksums on C: and E: were not read after this cancel (see the evidence file).
+
+## Move the same server while it runs (warm)
+
+The cold route above stops the Classic server for the whole move. A warm move copies the disks while the server keeps running, repeats the copy for what changed, and stops the server only for the last pass, after you ask for the switchover. This part moves the same server that way, from the command line. It uses the same plan options with `--warm` added. The captured output is from 17 December 2026 (move `978c2ab4`), and the plan now needs the fingerprint step (Warm step 2b), which was run on 18 December 2026. Times are UTC.
+
+The agent file that the move pushes to the Windows server runs as the service `Move agent`. The move reaches the server over WinRM with TLS (TCP 5986), installs the agent, and removes it again only when the move falls back or is cancelled. In a move that succeeds the agent stays on the Classic server and, because the new server was copied from the same disks, on the new server too; the status ends with a note that says so.
+
+### Warm step 1: Write known files on the Classic server
+
+Run this in PowerShell on the Classic server, as in Step 1. It writes 64 MiB of random data to each drive, a marker file, and prints the checksums:
+
+```powershell
+New-Item -ItemType Directory -Force C:\v2v-test, E:\v2v-test | Out-Null
+$marker = "v2v lab marker " + (Get-Date).ToUniversalTime().ToString('o')
+foreach ($d in 'C:\v2v-test','E:\v2v-test') {
+  $b = New-Object byte[] (64MB); (New-Object Random).NextBytes($b)
+  [IO.File]::WriteAllBytes("$d\payload-$($d.Substring(0,1).ToLower()).bin", $b)
+  Set-Content -Path "$d\marker.txt" -Value $marker -NoNewline
+}
+Get-FileHash C:\v2v-test\payload-c.bin,E:\v2v-test\payload-e.bin,C:\v2v-test\marker.txt,E:\v2v-test\marker.txt | ft Hash,Path -a -Wrap
+Get-Content C:\v2v-test\marker.txt
+Get-Volume | ? DriveLetter | sort DriveLetter | ft DriveLetter,FileSystemLabel,Size -a
+```
+
+```
+Hash                                                             Path                     
+----                                                             ----                     
+1A2018C536F2BCE01A0F83166EB1E6836DBD45593759684467921F8B267E9D3E C:\v2v-test\payload-c.bin
+BD58B793B043D9DD51A7233B09C1C74660E1884C002592665CEEDE50012F959F E:\v2v-test\payload-e.bin
+D581F53143FD77ECC69D1023CCDB66905F112E1DC239FA9E08E6C1E6F6C41B8F C:\v2v-test\marker.txt   
+D581F53143FD77ECC69D1023CCDB66905F112E1DC239FA9E08E6C1E6F6C41B8F E:\v2v-test\marker.txt   
+
+
+v2v lab marker 2026-12-17T20:27:12.2251245Z
+
+DriveLetter FileSystemLabel         Size
+----------- ---------------         ----
+          C                 107372081152
+          D PAGEFILES ONLY    2146402304
+          E DATA            107372081152
+```
+
+### Warm step 2: Make the plan
+
+```sh
+v2v plan --source classic-vsi --warm --vm 160612158 --subnet v2v-lab-subnet --security-group v2v-lab-sg --ssh-key v2v-lab-key --worker-prebuilt --tag project:vsphere-2-vpc -o plans/classic-win-warm.yaml
+```
+
+The plan has three disks, because a warm move copies the 2 GB paging-file disk too (the cold route leaves it out), and it has `mode: warm` and `sourceMode: agent`. The new volume for that disk is 10 GB. The lab printed the warnings below, with the file path and the key name shortened as on this page and the card addresses replaced:
+
+```
+warning: the Classic server v2v-lab-win.v2v.lab keeps billing, with its licence, until its owner cancels it in Classic; the tool never cancels it, and VPC bills the new server's own licence from its stock image, so the server is paid for twice until you cancel the Classic one (note-classic-double-licence)
+warning: the Classic server v2v-lab-win.v2v.lab keeps running while its 217 GB of disks are copied by the agent the tool installs on it. At the switchover the agent drops inbound traffic to it and freezes its filesystems for the final pass, so writers wait until the pass is confirmed, and then the tool powers it off; it is not started again unless the move falls back. Nothing acknowledged before the freeze is lost, and the server is unreachable from the start of the switchover until the new server is confirmed (note-classic-agent-stop)
+warning: which Administrator password the new server for v2v-lab-win.v2v.lab accepts was not the same in every lab run, so do not assume one: try first the password that VPC sets at first boot, which the private key of the SSH key v2v-lab-key reads with ibmcloud is instance-initialization-values (it was the one accepted on 3 of 3 servers in the latest run); if it is rejected, try the password that Classic records for the source (it was the one accepted on a server of an earlier run, where VPC's was rejected). Keep the private key either way (note-classic-windows-password)
+warning: the clock of the new Windows server for v2v-lab-win.v2v.lab can start several hours ahead (it was 6 hours ahead in the proving run, a Classic zone against VPC's UTC); set the time zone, then the time, before the server takes part in anything that depends on it (note-classic-windows-clock)
+warning: the Classic API does not report whether server v2v-lab-win.v2v.lab starts by BIOS or UEFI, so the plan could not read it and records BIOS; the new server's profile, and the plan's refusal of a bare metal target left at biosToUefi refuse, rest on that; the move reads the copied disk after the first copy, and for a bare metal target a disk that already has an EFI system partition with a boot loader is left as it is, so for a server that may already boot by UEFI set target.bareMetal.biosToUefi to convert (plan-classic-firmware-assumed)
+warning: the new server's card gets a MAC address VPC chooses (the source's: <MAC address>, <MAC address>); Linux network settings that name the old address are rewritten, but software licensed to a MAC address must be licensed again (plan-mac-changes)
+warning: the confirm step reaches the new server for v2v-lab-win.v2v.lab from the control server on remote desktop (tcp 3389) or WinRM (tcp 5985) and waits until one answers, so the security group v2v-lab-sg of the new server must allow tcp 3389 or tcp 5985 from the control server; if it does not, the step waits for the whole boot time and then fails. The tool does not check the rules (plan-confirm-reach)
+warning: the Classic server has a configuration disk, device 7 (v2v-lab-win - Metadata, 64 MB), which the plan leaves out: VPC makes its own configuration disk for the new server, so it is not copied (note-classic-config-disk-left)
+warning: Classic reports the boot disk of the Classic server as 100 GB, but the real disk is a little larger, so the new boot volume is 101 GB; the other volumes keep the size Classic reports (note-classic-boot-volume-larger)
+wrote plans/classic-win-warm.yaml: move v2v-lab-win to v2v-lab-win on cx3d-2x5, 3 disks
+```
+
+The second warning is the one to read before you start. At the switchover the agent drops inbound traffic to the server and freezes its file systems for the final pass, and the tool then powers the server off. The password warning names both passwords and says to try the VPC one first.
+
+### Warm step 2b: Read the server's WinRM certificate fingerprint and add it to the plan
+
+The tool installs the agent on a Windows server over WinRM with TLS (TCP 5986), and it logs in with the Administrator password. It does not send that password to a certificate it only saw on the network, because a party in the network path could have put its own certificate there. So the plan must name the certificate of the server itself, and you read it at the server. A plan without it is refused at step 1, before the tool builds a worker or reads the password. A plan that names another certificate is also refused at step 1, in about 1 second, with the error code `agent-windows-cert-wrong`: the message says that the fingerprint in the plan (`agent.winrmCertSHA256`) is not the one the server shows, that nothing was sent to it and that no password was included, and it prints the command that shows the right one. Nothing is built (#930). The lab proved this on 18 December 2026 with a value of 64 digits `a`.
+
+On the Classic server, in a PowerShell prompt, run the command that the refusal prints. It prints the SHA-256 fingerprint of the certificate that the WinRM HTTPS listener shows:
+
+```powershell
+$t=(Get-ChildItem WSMan:\localhost\Listener\*\CertificateThumbprint).Value; [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash((Get-Item Cert:\LocalMachine\My\$t).RawData)) -replace '-'
+```
+
+```
+B8B2E012CC6261876A5C3FB1<the other 40 digits>
+```
+
+The page shows the first 24 of the 64 hexadecimal digits. Add the whole value to the plan file as an `agent` block at the end. The block needs only the fingerprint. The other three settings take their defaults when you leave them out (#929): for a Windows source a final-pass limit of 400 seconds, a stream interval of 10 seconds and a watchdog of 5 minutes.
+
+```yaml
+agent:
+  winrmCertSHA256: b8b2e012cc6261876a5c3fb1<the other 40 digits>
+```
+
+To check the value, read the certificate that the server shows from another machine, for example `echo | openssl s_client -connect <server address>:5986 2>/dev/null | openssl x509 -noout -fingerprint -sha256`. In the lab run the two values were equal.
+
+### Warm step 3: Start the move and watch the first copy
+
+```sh
+v2v move start --warm plans/classic-win-warm.yaml
+```
+
+```
+move 978c2ab4 started; follow it with: v2v move status 978c2ab4
+```
+
+Steps 1 to 4 make the worker and the three volumes and attach the volumes. Step 5 pushes the agent over WinRM, installs it and starts it. In this run steps 1 to 5 took 5 minutes 21 seconds, and the first copy (step 6) took 10 minutes 54 seconds for 217 GB of disks, because the agent skips the blocks that hold no data. Step 7 is the stream of passes. The status shows how many passes were made and the size of the last one:
+
+```
+move 978c2ab4 of v2v-lab-win: running
+started 2026-12-17T20:28:45Z
+warm move: 4 passes made; last pass 124.5 MiB at 79.6 MiB/s
+check against the source: not passed yet
+steps:
+  1-plan-check   4s
+  2-worker       2m37s
+  3-volumes      2m14s
+  4-attach       17s
+  5-install-agent 10s
+  6-agent-first-copy 10m54s
+  7-agent-stream running
+resources:
+  ssh-key   v2v-978c2ab4-key             created      <id>
+  volume    v2v-978c2ab4-worker-boot     planned      
+  reserved-ip v2v-978c2ab4-worker-ip       created      <id>
+  instance  v2v-978c2ab4-worker          created      <id>
+  volume    v2v-978c2ab4-boot            created      <id>
+  volume    v2v-978c2ab4-data0           created      <id>
+  volume    v2v-978c2ab4-data1           created      <id>
+  instance  v2v-978c2ab4-tmp             deleted      <id>
+  security-group-rule v2v-978c2ab4-agent-port      created      <id>/<id>
+```
+
+### Warm step 4: Write files while the move streams
+
+Write two more files while the stream runs. They are the proof that the passes carry changes made after the first copy:
+
+```powershell
+foreach ($d in 'C:\v2v-test','E:\v2v-test') {
+  $b = New-Object byte[] (64MB); (New-Object Random).NextBytes($b)
+  [IO.File]::WriteAllBytes("$d\during-$($d.Substring(0,1).ToLower()).bin", $b)
+}
+Get-FileHash C:\v2v-test\during-c.bin,E:\v2v-test\during-e.bin | ft Hash,Path -a -Wrap
+```
+
+```
+2026-12-17 20:45:16Z
+
+Hash                                                             Path                    
+----                                                             ----                    
+C3D29668EF676E764C55822B22F93029474DAB0A06885BFDB85D128A4F3ECA6C C:\v2v-test\during-c.bin
+5A99AA57C196E0BE0CF6B373634D01122C67404DDEC5331E60DEA1223872301B E:\v2v-test\during-e.bin
+```
+
+### Warm step 5: Ask for the switchover
+
+```sh
+v2v move switchover 978c2ab4
+```
+
+```
+move 978c2ab4: switchover requested; v2vd reads it and goes on to stop the VM. Follow it with: v2v move status 978c2ab4
+```
+
+`v2vd` reads the request when the pass in flight ends, so it took 2 minutes 56 seconds (20:47:31 to 20:50:27) before step 9 began. Then the agent makes the final pass: it makes a shadow copy of each of the three volumes, one after another, each in its own Diskshadow set (the earlier runs made one set of all three), compares the disks, sends what differs, and, when the worker confirms, powers the Classic server off. In the captured move below the compare read whole disks, because the change tracker had been marked untrusted for this server (the warnings in Warm step 6 say so), and step 9 took 3 minutes 7 seconds. That capture is from 17 December 2026, before the tracker fix (PR 978). In the eighth run (21 December 2026, with that fix) no disk was marked untrusted in either of 2 moves, and step 9 took 31 and 36 seconds. The log of the captured move says when the pass was confirmed:
+
+```
+2026-12-17T20:28:45Z warm move 978c2ab4 of v2v-lab-win started
+2026-12-17T20:28:45Z step 1-plan-check started
+2026-12-17T20:28:49Z step 1-plan-check finished
+2026-12-17T20:28:49Z step 2-worker started
+2026-12-17T20:31:26Z step 2-worker finished
+2026-12-17T20:31:26Z step 3-volumes started
+2026-12-17T20:33:40Z step 3-volumes finished
+2026-12-17T20:33:40Z step 4-attach started
+2026-12-17T20:33:56Z step 4-attach finished
+2026-12-17T20:33:56Z step 5-install-agent started
+2026-12-17T20:34:06Z step 5-install-agent finished
+2026-12-17T20:34:06Z step 6-agent-first-copy started
+2026-12-17T20:45:00Z step 6-agent-first-copy finished
+2026-12-17T20:45:00Z step 7-agent-stream started
+2026-12-17T20:47:31Z move 978c2ab4: switchover requested
+2026-12-17T20:50:27Z step 7-agent-stream finished
+2026-12-17T20:50:27Z step 8-agent-catch-up started
+2026-12-17T20:50:27Z step 8-agent-catch-up finished
+2026-12-17T20:50:27Z step 9-final-pass-requested started
+2026-12-17T20:53:28Z move 978c2ab4: the final pass was confirmed and the source was stopped
+2026-12-17T20:53:34Z step 9-final-pass-requested finished
+2026-12-17T20:53:34Z step 10-convert started
+2026-12-17T20:55:44Z the guest's disk holds Windows Server 2022, matching the stock image ibm-windows-server-2022-full-standard-amd64-44
+2026-12-17T20:55:59Z step 10-convert finished
+2026-12-17T20:55:59Z step 11-detach started
+2026-12-17T20:56:04Z step 11-detach finished
+2026-12-17T20:56:04Z step 12-vsi started
+2026-12-17T20:56:26Z step 12-vsi finished
+2026-12-17T20:56:26Z step 13-confirm started
+2026-12-17T20:57:32Z step 13-confirm finished
+2026-12-17T20:57:32Z step 14-finish started
+2026-12-17T20:57:33Z step 14-finish finished
+2026-12-17T20:57:33Z move 978c2ab4 succeeded
+```
+
+With one set of all three volumes, the final shadow copy of the pass could fail at its first try on this server. In 2 of 7 passes of the sixth run (18 December 2026) Diskshadow ended with exit status 4 six seconds into the pass and the agent asked for the copy once more after 10 seconds; the second try worked and step 9 took 3 minutes 21 seconds and 3 minutes 22 seconds instead of 3 minutes 6 seconds to 3 minutes 14 seconds. The move's log then holds one more line, and the status keeps no trace of it:
+
+```
+the agent says of the final pass: the final shadow copy failed (diskshadow: exit status 4: Microsoft DiskShadow version 1.0) and was asked for once more after 10s; the second try worked
+```
+
+The Application log of the Classic server then holds a VSS error, event 12289 with `The parameter is incorrect`, for the second volume of the shadow copy set (D:) (#872). Since then the tool takes each volume in its own set, and the retry applies to one volume only. In the seventh run (18 December 2026) 6 of 6 final passes worked at the first try for all 18 volume copies, with no retry. Six passes are fewer than the 12 asked for, so #872 stays open; the output above is from the earlier runs.
+
+### Warm step 6: Read the result of the move
+
+```sh
+v2v move status 978c2ab4
+```
+
+The status shows 17 passes, the time the server was stopped, every step with its time, the resources (the three volumes and the new server are `kept`), four warnings and the notes. The warnings about blocks the tracker missed in the captured output below are from the build of 17 December 2026. They name NTFS metadata and log files that Windows services write. Since PR 978 the compare lets the tracker catch up before it calls a block a miss; in the eighth run (21 December 2026, 2 moves of this server) the status of both moves held no such warning, and the agent's log on the server said that 0 blocks were left unmarked on all three disks. 2 moves are few, so a real miss is not ruled out: if one occurs, the status shows the warning and every later pass reads whole disks, as in the output below. The last note says the agent is still on both servers:
+
+```
+started 2026-12-17T20:28:45Z
+warm move: 17 passes made; last pass 1.9 MiB at 5.4 MiB/s
+measured stop: 7m6s
+steps:
+  1-plan-check   4s
+  2-worker       2m37s
+  3-volumes      2m14s
+  4-attach       17s
+  5-install-agent 10s
+  6-agent-first-copy 10m54s
+  7-agent-stream 5m27s
+  8-agent-catch-up 0s
+  9-final-pass-requested 3m7s
+  10-convert     2m26s
+  11-detach      5s
+  12-vsi         22s
+  13-confirm     1m7s
+  14-finish      0s
+resources:
+  ssh-key   v2v-978c2ab4-key             deleted      <id>
+  volume    v2v-978c2ab4-worker-boot     deleted      
+  reserved-ip v2v-978c2ab4-worker-ip       deleted      <id>
+  instance  v2v-978c2ab4-worker          deleted      <id>
+  volume    v2v-978c2ab4-boot            kept         <id>
+  volume    v2v-978c2ab4-data0           kept         <id>
+  volume    v2v-978c2ab4-data1           kept         <id>
+  instance  v2v-978c2ab4-tmp             deleted      <id>
+  security-group-rule v2v-978c2ab4-agent-port      deleted      <id>/<id>
+  instance  v2v-lab-win                  kept         <id>
+warning: on disk device-0 the compare found 35 blocks, the first being block 264, that differed from the copy without the tracker having marked a write to them; the tracker is not trusted for this disk, so every pass on it compares the whole disk, which reads all of it each time
+warning: on disk device-1 the compare found 2 blocks, the first being block 10706, that differed from the copy without the tracker having marked a write to them; the tracker is not trusted for this disk, so every pass on it compares the whole disk, which reads all of it each time
+warning: on disk device-2 the compare found 65 blocks, the first being block 48227, that differed from the copy without the tracker having marked a write to them; the tracker is not trusted for this disk, so every pass on it compares the whole disk, which reads all of it each time
+warning: every pass reads whole disks and the longest took 174 seconds, so the final pass is expected to take about as long; the watchdog of 5 minutes in the plan is shorter than that needs, and this stop was given a watchdog of 6 minutes so the agent does not thaw and unfence the server before the worker confirms the final pass. The server stays frozen for as long as the final pass takes, and for the whole watchdog if the pass fails
+note: the volume was cleared after the data of disk device-0 (1073741824 bytes zeroed), so nothing an earlier user of the storage left there is read as part of the guest
+note: the volume was cleared after the data of disk device-1 (2097152 bytes zeroed), so nothing an earlier user of the storage left there is read as part of the guest
+note: the guest's disk holds Windows Server 2022, matching the stock image ibm-windows-server-2022-full-standard-amd64-44
+note: the Classic server v2v-lab-win was stopped after the final pass, so the agent and its per-move file could not be removed from it, and the new server was copied from the same disks, so it holds the agent too; remove it on each with v2v-guest.exe uninstall (in an administrator prompt)
+```
+
+### Warm step 7: Check the new server
+
+Which password the new server accepts is the same question as in Step 7: try the VPC password first and the Classic one second. This run did that, from the control server, through an SSH tunnel to port 5986 of the new server. The first try came 10 seconds after the confirm step ended, and both passwords were rejected, because the confirm step can end before Cloudbase-Init has set the password. Wait a minute and try again. A script then tried again every 20 seconds; the try at 20:58:30 was accepted with the VPC password at the first attempt (the results of the tries in between were not kept). The Classic password, tried alone, was rejected both times (20:57:44 and 20:59:05).
+
+The script printed the host name, the time, the checksums of the four files and the two markers, the drives, the state of the dirty flag, the card's address and the services:
+
+```
+v2v-lab-win
+Microsoft Windows Server 2022 Standard
+2026-12-17T20:58:31.4254785Z
+Central Standard Time
+
+Hash                                                             Path                     
+----                                                             ----                     
+1A2018C536F2BCE01A0F83166EB1E6836DBD45593759684467921F8B267E9D3E C:\v2v-test\payload-c.bin
+C3D29668EF676E764C55822B22F93029474DAB0A06885BFDB85D128A4F3ECA6C C:\v2v-test\during-c.bin 
+BD58B793B043D9DD51A7233B09C1C74660E1884C002592665CEEDE50012F959F E:\v2v-test\payload-e.bin
+5A99AA57C196E0BE0CF6B373634D01122C67404DDEC5331E60DEA1223872301B E:\v2v-test\during-e.bin 
+D581F53143FD77ECC69D1023CCDB66905F112E1DC239FA9E08E6C1E6F6C41B8F C:\v2v-test\marker.txt   
+D581F53143FD77ECC69D1023CCDB66905F112E1DC239FA9E08E6C1E6F6C41B8F E:\v2v-test\marker.txt   
+
+
+v2v lab marker 2026-12-17T20:27:12.2251245Z
+
+DriveLetter FileSystemLabel FileSystem         Size HealthStatus
+----------- --------------- ----------         ---- ------------
+          C                 NTFS       108445822976 Healthy     
+          D PAGEFILES ONLY  NTFS        10736336896 Healthy     
+          E DATA            NTFS       107372081152 Healthy     
+
+
+Volume - C: is NOT Dirty
+Volume - D: is NOT Dirty
+Volume - E: is NOT Dirty
+
+InterfaceAlias IPAddress    
+-------------- ---------    
+Ethernet 5     <new server address>
+
+
+
+Name            Status StartType
+----            ------ ---------
+cloudbase-init Stopped Automatic
+netkvm         Running    Manual
+vioscsi        Running      Boot
+viostor        Running      Boot
+WinRM          Running Automatic
+xenagent       Stopped  Disabled
+xenbus_monitor Stopped  Disabled
+XenInstall     Stopped  Disabled
+XenSvc         Stopped  Disabled
+```
+
+The six checksums equal the ones in Warm step 1 and Warm step 4, so the files written before the move, and the two written while it streamed, are on the new server. The drive D: grew from 2 GB to 10 GB, which is the size of the new volume. No drive is dirty. The Xen services are disabled, and the VirtIO drivers `viostor` and `vioscsi` are boot drivers. The new server's start-up log shows Windows' own restart after the first start and no disk check; Windows treats the first start as after a crash, because the final pass leaves the file systems as a power loss would.
+
+### Warm step 8: Clean up
+
+Delete the new server, as in Next steps, and start the Classic server if you want it again. The tool leaves it off after a move that succeeds, and the agent is still installed on it. Start a new warm move from a server that still has the agent only after you have read the note in Warm step 6.
+
+```sh
+ibmcloud is instance-delete v2v-lab-win -f
+ibmcloud sl call-api SoftLayer_Virtual_Guest powerOn --init 160612158
+```
+
+### What this part does not show
+
+- The web interface and a diagram of the warm route. The steps above are the command line only; the pages, the screenshots and a diagram for a warm Windows move were not made.
+- The Administrator password by sign-in at the remote desktop. The checks ran in PowerShell over WinRM.
+- A move that fails or is cancelled. The lab found problems there that are written in the findings note (`P-534-classic-windows-warm.md`, sections Fifth run and Sixth run), so this page does not describe the cancel of a warm move.
+- The fingerprint step at the server's own console. In the lab I ran the command over WinRM as Administrator and compared the result with the certificate read from the control server; the output is the same text, but the page's step was not followed in an interactive PowerShell prompt.
+- A plan whose fingerprint is in upper case, and a server other than `v2v-lab-win`.
+- The captured output of Warm steps 3 to 8 was made with a plan that held all four agent settings and with one shadow copy set; the seventh run used a plan with only the fingerprint and one set per volume, and its moves ended as described above.
+- The status output of Warm step 6 shows the tracker warnings of the build of 17 December 2026. The eighth run (21 December 2026, build with PR 978) had none in 2 moves; its status is in the findings evidence (`U100`, `U200`), not on this page, so the output here was not replaced.
+- The outputs of Warm steps 3 to 8 are those of 17 December 2026 (move `978c2ab4`). The sixth run made a whole move on 18 December (move `e291053b`, 30 minutes 13 seconds, six file checksums equal on the new server) and the steps, notes and checks matched this page; the outputs were not replaced.
+
+## Windows bare metal server
+
+A Windows Classic bare metal server does not move by the cold route on this page. The plan refuses it with `classic-rescue-not-proved`, because the Classic rescue system did not answer reliably in four lab tries and never on the private network.
+
+Move it warm instead. Install the in-guest Windows agent on the running server and copy to a VPC virtual server through the Transit Gateway, using the warm part of this page.
+
+Status: the agent is tested on a Windows Classic virtual server, which is the warm part of this page. It has not been run on a Windows bare metal server, so use on bare metal is inferred, not tested. The one open defect in the agent is #865 (Windows Defender, described below); #866, #871, #872 and #896 are closed after lab runs. The details are in the findings note `P-511-windows-half.md`.
+
+### Windows Defender and the agent
+
+**Until a code-signing certificate is supplied, the agent is not signed, and Windows Defender can still quarantine it.** In the lab Defender removed the agent's file once on 16 December 2026 (threat `Trojan:Win32/Bearfoos.A!ml`, event 1116) and blocked its own `uninstall` on 17 December; in later runs it did not act. In the ninth lab run (21 December 2026, unsigned agent, no exclusion, 1 move with 1 kill of the agent and 3 boots of the server) it logged no detection and the install check passed; that is 1 move, so it does not show that Defender will never remove the agent. The tool signs the agent when a certificate is supplied at build time, and the move's settings are then still to be kept in a file beside the program, so do not rely on a valid signature yet.
+
+If Defender removes the agent, the install fails with the error `agent-removed-by-defender`, which names the cause. It checks that the agent's file and service are still there 10 seconds after the start, and that Defender logged no detection of the file. The same check runs when the tool pushes the agent over WinRM and when you run `v2v-guest.exe install` yourself. You have two fixes:
+
+1. Use an agent built signed. This is the main fix.
+2. As an administrator of the server, run the install with the option that adds one exclusion, for the agent's own file only:
+
+   ```
+   v2v-guest.exe install --defender-exclusion
+   ```
+
+   The option is off by default. The tool never adds it when it pushes the agent. It first checks that the folder `C:\ProgramData\v2v-guest` can be written only by SYSTEM and Administrators, prints the exact file it excludes, `C:\ProgramData\v2v-guest\v2v-guest.exe`, and `v2v-guest.exe uninstall` removes the exclusion. If Defender blocks the uninstall, remove the exclusion yourself with `Remove-MpPreference -ExclusionPath 'C:\ProgramData\v2v-guest\v2v-guest.exe'`. Never exclude `C:\ProgramData`, a wildcard or a folder that other users can write: a file planted there would go unscanned.
+
+Not tested: signing with a real certificate, the signature on Windows, and the exclusion on a server with Tamper Protection or a managed policy, which can refuse it. The warm-agent design (decision D475) has the detail.
 
 ## Next steps
 

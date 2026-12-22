@@ -5,7 +5,7 @@ package plan
 import (
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // Licence choices for a Windows, RHEL or SLES guest (spec 5.7, issue 76).

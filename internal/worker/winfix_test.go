@@ -4,6 +4,9 @@ package worker
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -434,5 +437,100 @@ func TestVSphereWindowsFixNeverTouchesIdentity(t *testing.T) {
 		if strings.Contains(r.scripts[0], bad) {
 			t.Errorf("the vSphere fix script mentions %q", bad)
 		}
+	}
+}
+
+// #871: the final pass is taken with the fence on, so the converted copy holds the two fence rules, which let in only the old
+// worker's address. A server that is not the source must not carry them.
+
+func TestFixWindowsGuestHandsTheFenceRuleNamesToTheScript(t *testing.T) {
+	s, r := newSession(func(string) (string, error) { return "", nil })
+	if _, err := s.FixWindowsGuest(context.Background(), []string{"vdc"}, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.scripts[0], "FENCE_RULE_NAMES="+quote("v2v-guest-fence-v4 v2v-guest-fence-v6")) {
+		t.Errorf("the rule names were not passed:\n%s", r.scripts[0])
+	}
+}
+
+// fenceStrip is the part of windows-fix.sh between its two markers.
+func fenceStrip(t *testing.T) string {
+	t.Helper()
+	body, _ := scripts.ReadFile("scripts/windows-fix.sh")
+	text := string(body)
+	i, j := strings.Index(text, "# fence-strip begin"), strings.Index(text, "# fence-strip end")
+	if i < 0 || j < i {
+		t.Fatal("windows-fix.sh has no fence-strip block")
+	}
+	return text[i:j]
+}
+
+// runFenceStrip runs the block with a stand-in hivexregedit that exports the given text and keeps what is merged.
+func runFenceStrip(t *testing.T, export string, exportFails bool) (merged string, out string) {
+	t.Helper()
+	dir := t.TempDir()
+	work := filepath.Join(dir, "work")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "export.reg"), []byte(export), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fail := "0"
+	if exportFails {
+		fail = "1"
+	}
+	stub := "#!/bin/sh\ncase \"$1\" in\n--export) [ " + fail + " = 1 ] && exit 1; cat \"" + dir + "/export.reg\";;\n--merge) cp \"$5\" \"" + dir + "/merged.reg\";;\nesac\n"
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "hivexregedit"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", "set -euo pipefail\n"+fenceStrip(t))
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "work="+work, "FENCE_RULE_NAMES=v2v-guest-fence-v4 v2v-guest-fence-v6")
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the block failed: %v\n%s", err, b)
+	}
+	m, _ := os.ReadFile(filepath.Join(dir, "merged.reg"))
+	return string(m), string(b)
+}
+
+const fenceExport = `Windows Registry Editor Version 5.00
+
+[HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules]
+"{11111111-1111-1111-1111-111111111111}"="v2.31|Action=Allow|Active=TRUE|Dir=In|Name=Remote Desktop - User Mode (TCP-In)|"
+"{22222222-2222-2222-2222-222222222222}"="v2.31|Action=Block|Active=TRUE|Dir=In|Protocol=0|Profile=Domain|Name=v2v-guest-fence-v4|RA4=0.0.0.0-10.0.0.1|"
+"{33333333-3333-3333-3333-333333333333}"="v2.31|Action=Block|Active=TRUE|Dir=In|Name=v2v-guest-fence-v6|RA6=::-::1|"
+"{44444444-4444-4444-4444-444444444444}"="v2.31|Action=Allow|Active=TRUE|Dir=In|Name=v2v-guest-fence-v4-notes|"
+`
+
+func TestFenceStripDeletesOnlyTheTwoFenceRulesFromTheCopy(t *testing.T) {
+	merged, _ := runFenceStrip(t, fenceExport, false)
+	for _, want := range []string{
+		`[HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules]`,
+		`"{22222222-2222-2222-2222-222222222222}"=-`,
+		`"{33333333-3333-3333-3333-333333333333}"=-`,
+	} {
+		if !strings.Contains(merged, want) {
+			t.Errorf("the change lacks %q:\n%s", want, merged)
+		}
+	}
+	for _, not := range []string{"11111111", "44444444"} {
+		if strings.Contains(merged, not) {
+			t.Errorf("the change touches a rule that is not the fence's (%s):\n%s", not, merged)
+		}
+	}
+}
+
+func TestFenceStripChangesNothingWhenTheCopyHasNoFenceOrNoFirewallKey(t *testing.T) {
+	clean := strings.Replace(strings.Replace(fenceExport, "v2v-guest-fence-v4|", "other|", 1), "v2v-guest-fence-v6|", "other|", 1)
+	if merged, _ := runFenceStrip(t, clean, false); merged != "" {
+		t.Errorf("a change was merged for a copy with no fence:\n%s", merged)
+	}
+	if merged, _ := runFenceStrip(t, "", true); merged != "" {
+		t.Errorf("a change was merged although the key could not be read:\n%s", merged)
 	}
 }

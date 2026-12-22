@@ -11,14 +11,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vsphere"
+	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestnet"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestnet"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 const (
@@ -776,7 +776,7 @@ func TestCloudInitStateReachesRecord(t *testing.T) {
 
 func TestColdLinuxMoveRecordsTheSerialConsoleNote(t *testing.T) {
 	w, e := newWorld(t)
-	w.worker.fixMsgs = []help.Message{help.New("note-serial-console-enabled")}
+	w.worker.fixMsgs = []help.Message{help.New("note-serial-console-enabled", "console=ttyS0,115200", "ttyS0", "ttyS0")}
 	rec := moveOK(t, w, e, testPlan())
 	if !strings.Contains(strings.Join(rec.Notes, "|"), "serial console login was enabled") {
 		t.Errorf("notes %v", rec.Notes)

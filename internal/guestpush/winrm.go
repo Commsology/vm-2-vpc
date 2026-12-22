@@ -14,9 +14,9 @@ import (
 
 	"github.com/masterzen/winrm"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/hyperv"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/hyperv"
 )
 
 // The names below are what the Windows agent uses: internal/guestwin installs the program at WindowsInstalledPath and
@@ -26,6 +26,9 @@ const (
 	WindowsAgentName = "v2v-guest.exe"
 	// WindowsInstalledPath is where install puts the program, which uninstall is run from.
 	WindowsInstalledPath = `C:\ProgramData\v2v-guest\` + WindowsAgentName
+	// WindowsLedgerPath is the agent's ledger. A program file with no ledger beside it is the leftover of a removed agent: Windows
+	// deletes the file of a program that ran its own uninstall only at the next restart (#910).
+	WindowsLedgerPath = `C:\ProgramData\v2v-guest\ledger.json`
 )
 
 // pushScript is the whole push in one script, so nothing can be swapped between its steps. It makes a new folder with a
@@ -50,6 +53,9 @@ func pushScript(sha256Hex string) string {
 		`& $p install; $c=$LASTEXITCODE ` +
 		`} finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }; exit $c`
 }
+
+// leftoverScript only reads: it says "leftover" when the agent's program file is on the server and its ledger is not.
+const leftoverScript = `if ((Test-Path -LiteralPath '` + WindowsInstalledPath + `') -and -not (Test-Path -LiteralPath '` + WindowsLedgerPath + `')) { 'leftover' } else { 'clear' }`
 
 const uninstallScript = `& '` + WindowsInstalledPath + `' uninstall; exit $LASTEXITCODE`
 
@@ -104,10 +110,46 @@ func UninstallWindows(ctx context.Context, cfg WinRMConfig) (string, error) {
 	return uninstallWindows(ctx, sh, cfg.Addr, secrets)
 }
 
-func openWinRM(cfg WinRMConfig) (shell, error) {
-	host, port, err := net.SplitHostPort(cfg.Addr)
+// WindowsLeftover says whether the server holds the leftover of a removed agent, which an install over it would lose at the next
+// restart (#917). It is made from the control process before any resource of the move exists, and logs in with cert pinned: the
+// fingerprint the customer gave in the plan (D457), never one read from the server. A server that shows another certificate gets
+// no password. Any error, a server this process cannot reach included, is returned and is not an answer.
+func WindowsLeftover(ctx context.Context, addr, cert string, password []byte) (bool, error) {
+	defer clear(password)
+	secrets := []string{string(password)}
+	direct := func(ctx context.Context, addr string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", addr)
+	}
+	sh, err := openWinRM(WinRMConfig{Addr: addr, Dial: NetworkDialer(ctx, direct), Username: "Administrator", Password: password, CertSHA256: cert})
+	if err != nil {
+		return false, err
+	}
+	return windowsLeftover(ctx, sh, addr, secrets)
+}
+
+func windowsLeftover(ctx context.Context, sh shell, addr string, secrets []string) (bool, error) {
+	out, errOut, code, err := sh.Run(ctx, leftoverScript, nil)
+	if err := winrmFailure(addr, err, errOut, code, secrets); err != nil {
+		return false, err
+	}
+	return strings.Contains(out, "leftover"), nil
+}
+
+// privateAddr splits "host:port" and refuses a host that is not a private or loopback address, so no password or script is
+// sent to an address on the internet.
+func privateAddr(addr string) (host, port string, err error) {
+	host, port, err = net.SplitHostPort(addr)
 	if ip := net.ParseIP(host); err != nil || ip == nil || !(ip.IsPrivate() || ip.IsLoopback()) {
-		return nil, help.Errorf("agent-address-not-private", cfg.Addr)
+		return "", "", help.Errorf("agent-address-not-private", addr)
+	}
+	return host, port, nil
+}
+
+func openWinRM(cfg WinRMConfig) (shell, error) {
+	host, port, err := privateAddr(cfg.Addr)
+	if err != nil {
+		return nil, err
 	}
 	n, err := strconv.Atoi(port)
 	if err != nil {
@@ -131,6 +173,9 @@ func pushWindows(ctx context.Context, sh shell, addr string, file []byte, secret
 	sum := sha256.Sum256(file)
 	out, errOut, code, err := sh.Run(ctx, pushScript(strings.ToUpper(hex.EncodeToString(sum[:]))), bytes.NewReader(file))
 	if err := winrmFailure(addr, err, errOut, code, secrets); err != nil {
+		if defenderBlocked(errOut) {
+			return Result{}, help.Errorf("agent-removed-by-defender", WindowsInstalledPath, "Windows refused the file")
+		}
 		return Result{}, err
 	}
 	return Result{Output: redact(out, secrets)}, nil
@@ -143,9 +188,20 @@ func uninstallWindows(ctx context.Context, sh shell, addr string, secrets []stri
 		if err != nil {
 			e = err
 		}
-		return redact(out, secrets), help.Errorf("agent-uninstall-failed", addr, failure(e, errOut, secrets), CustomerUninstallWindows)
+		why := failure(e, errOut, secrets)
+		if defenderBlocked(errOut) {
+			why = "Windows Defender blocked the agent's own program, so it could not run its uninstall (the agent is unsigned until a certificate is supplied); an administrator can add a Defender exclusion for the one file C:\\ProgramData\\v2v-guest\\v2v-guest.exe (only if the folder is writable by SYSTEM and Administrators alone), or remove the service and the folder by hand"
+		}
+		return redact(out, secrets), help.Errorf("agent-uninstall-failed", addr, why, CustomerUninstallWindows)
 	}
 	return redact(out, secrets), nil
+}
+
+// defenderBlocked says whether the script's error text is Windows refusing the agent's file as malware, or the agent's own
+// install saying Defender removed it.
+func defenderBlocked(errOut string) bool {
+	e := strings.ToLower(errOut)
+	return strings.Contains(e, "contains a virus or potentially unwanted software") || strings.Contains(e, "windows defender removed or blocked the agent")
 }
 
 // winrmFailure turns a failed script into an error the person can act on. A refused login is the one that points to the

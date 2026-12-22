@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/reader"
+	"github.com/neil1taylor/vm-2-vpc/internal/reader"
 )
 
 func get(t *testing.T, h http.Handler, token string) *httptest.ResponseRecorder {

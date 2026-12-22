@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
-// The change tracker of the in-guest agent (spec docs/specs/2026-12-04-warm-agent.md, section 4.1).
+// The change tracker of the in-guest agent (the warm-agent spec, section 4.1).
 //
 // Two identical tp_btf programs on block_rq_complete. A tp_btf program that fires while the same program already runs on
 // this CPU (a completion in hard interrupt context nested inside one in soft interrupt context) is skipped by the kernel

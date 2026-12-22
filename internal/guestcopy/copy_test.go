@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
 )
 
 // memDev is the worker's target volume in memory; it remembers what was written so a test can see what was skipped.

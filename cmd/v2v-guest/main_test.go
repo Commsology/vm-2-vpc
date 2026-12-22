@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
 )
 
 func TestSettingsAreReadFromTheRunningFile(t *testing.T) {
@@ -51,6 +51,22 @@ func TestNoSourceCodeOpensAFileWritable(t *testing.T) {
 		b, _ := os.ReadFile(f)
 		if re.Match(b) {
 			t.Errorf("%s opens a file writable", f)
+		}
+	}
+}
+
+func TestTheDefenderExclusionOptionIsOnlyForInstallAndOffByDefault(t *testing.T) {
+	cmd, excl, err := parseArgs([]string{"install"})
+	if err != nil || cmd != "install" || excl {
+		t.Fatalf("%q %v %v", cmd, excl, err)
+	}
+	cmd, excl, err = parseArgs([]string{"install", "--defender-exclusion"})
+	if err != nil || cmd != "install" || !excl {
+		t.Fatalf("%q %v %v", cmd, excl, err)
+	}
+	for _, bad := range [][]string{{"uninstall", "--defender-exclusion"}, {"run", "--defender-exclusion"}, {"install", "--defender-exclusion", "x"}, {"install", "--other"}, {}} {
+		if _, _, err := parseArgs(bad); err == nil {
+			t.Errorf("%v accepted", bad)
 		}
 	}
 }

@@ -18,20 +18,20 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/nfc"
+	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/classic"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/client"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/engine"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/hyperv"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/ocpv"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/source"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vbr"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/internal/classic"
+	"github.com/neil1taylor/vm-2-vpc/internal/client"
+	"github.com/neil1taylor/vm-2-vpc/internal/engine"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/hyperv"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/ocpv"
+	"github.com/neil1taylor/vm-2-vpc/internal/source"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/vbr"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
 )
 
 // The exit codes: 0 when the command did what was asked, 1 when it could not or the move did not succeed, 2 when a
@@ -69,6 +69,10 @@ type Deps struct {
 	NewOCPV func(cfg ocpv.Config) (moves.OCPV, error)
 	// NewClassic connects to the Classic account of a Classic plan.
 	NewClassic func(cfg classic.Config) (moves.Classic, error)
+	// NewClassicImage and NewObjectStore make the image calls and the Object Storage client of a Classic plan that reads
+	// by image, as v2vd does.
+	NewClassicImage func(cfg classic.Config) (engine.ClassicImageAPI, error)
+	NewObjectStore  func(region, instance, key string) (engine.ClassicObjects, error)
 	// Reader returns the v2v-reader binary built into this program.
 	Reader func() []byte
 	// Signal asks the process with this pid to cancel its move. LockPid writes the pid file and holds a lock
@@ -94,16 +98,18 @@ func DefaultDeps() Deps {
 		NewMover: func(src source.Source, v vpc.Client, st *store.FileStore, reader []byte) Mover {
 			return moves.NewEngine(src, v, st, reader, moves.SecretFilter(d.Getenv, nil))
 		},
-		NewBackup:  d.NewBackup,
-		NewHyperV:  d.NewHyperV,
-		NewOCPV:    d.NewOCPV,
-		NewClassic: d.NewClassic,
-		Reader:     d.Reader,
-		Signal:     d.Locks.Signal,
-		LockPid:    lockPidFile,
-		Held:       pidFileHeld,
-		Pid:        d.Locks.Pid,
-		NewID:      func() string { b := make([]byte, 4); _, _ = rand.Read(b); return hex.EncodeToString(b) },
+		NewBackup:       d.NewBackup,
+		NewHyperV:       d.NewHyperV,
+		NewOCPV:         d.NewOCPV,
+		NewClassic:      d.NewClassic,
+		NewClassicImage: d.NewClassicImage,
+		NewObjectStore:  d.NewObjectStore,
+		Reader:          d.Reader,
+		Signal:          d.Locks.Signal,
+		LockPid:         lockPidFile,
+		Held:            pidFileHeld,
+		Pid:             d.Locks.Pid,
+		NewID:           func() string { b := make([]byte, 4); _, _ = rand.Read(b); return hex.EncodeToString(b) },
 	}
 }
 
@@ -200,12 +206,14 @@ func (s *session) moveDeps() moves.Deps {
 		NewClassicEngine: func(src *engine.ClassicSource, v vpc.Client, st *store.FileStore) Mover {
 			return moves.NewClassicEngine(src, v, st, moves.SecretFilter(s.d.Getenv, nil))
 		},
-		NewHyperV:  s.d.NewHyperV,
-		NewOCPV:    s.d.NewOCPV,
-		NewClassic: s.d.NewClassic,
-		Reader:     s.d.Reader,
-		HTTPClient: s.d.HTTPClient,
-		Locks:      moves.Locks{Lock: s.d.LockPid, Held: s.d.Held, Signal: s.d.Signal, Pid: s.d.Pid},
+		NewHyperV:       s.d.NewHyperV,
+		NewOCPV:         s.d.NewOCPV,
+		NewClassic:      s.d.NewClassic,
+		NewClassicImage: s.d.NewClassicImage,
+		NewObjectStore:  s.d.NewObjectStore,
+		Reader:          s.d.Reader,
+		HTTPClient:      s.d.HTTPClient,
+		Locks:           moves.Locks{Lock: s.d.LockPid, Held: s.d.Held, Signal: s.d.Signal, Pid: s.d.Pid},
 	}
 }
 
@@ -342,7 +350,7 @@ func (s *session) rootCmd() *cobra.Command {
 			"  HYPERV_SHARE      SMB path that holds the host's VM folders\n" +
 			"  HYPERV_CA_FILE    PEM file with the host's certificate, or HYPERV_CERT_SHA256, or HYPERV_INSECURE_TLS=true, only one\n" +
 			"  HYPERV_CERT_SHA256  SHA-256 fingerprint of the host's own WinRM certificate (64 hex digits); needs no SAN. openssl s_client -connect HOST:5986 </dev/null | openssl x509 -noout -fingerprint -sha256\n" +
-			"  HYPERV_AUTH       basic (default) or kerberos; kerberos needs HYPERV_KRB_REALM and HYPERV_KRB_KDC, and host names, not IP addresses\n" +
+			"  HYPERV_AUTH       basic (default) or kerberos; kerberos needs HYPERV_KRB_REALM and HYPERV_KRB_KDC, and host names, not IP addresses. Use kerberos for a host with Basic and unencrypted WinRM off. The host must be domain-joined and the login a local administrator of it (Hyper-V Administrators and Remote Management Users alone were refused); it is Kerberos, not CredSSP or NTLM; the ticket lasts at most 12 hours, so a copy that runs longer is not covered; the sources file has no Kerberos setting\n" +
 			"  HYPERV_KRB_REALM  Active Directory domain of the Hyper-V login, with HYPERV_AUTH=kerberos\n" +
 			"  HYPERV_KRB_KDC    domain controller, host or host:port (TCP 88), with HYPERV_AUTH=kerberos\n" +
 			"  HYPERV_HOST_ADDR  IP address of the share's host; the worker pins the host name to it, with HYPERV_AUTH=kerberos\n" +

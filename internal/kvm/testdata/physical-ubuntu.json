@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "hostname": "p2vlab",
+  "firmware": "efi",
+  "cpus": 2,
+  "memoryMiB": 7813,
+  "tpm": false,
+  "disks": [
+    {
+      "name": "sda",
+      "bytes": 8589934592,
+      "table": "gpt",
+      "partitions": [
+        {"name": "sda1", "fstype": "ext4", "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4"},
+        {"name": "sda15", "fstype": "vfat", "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"}
+      ],
+      "system": {"family": "linux", "id": "ubuntu", "version": "24.04"},
+      "needs": []
+    }
+  ],
+  "arrays": [],
+  "export": {"disk": "sda", "object": "disk.raw", "format": "raw", "bytes": 8589934592, "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+}

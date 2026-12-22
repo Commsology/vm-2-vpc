@@ -2,7 +2,7 @@
 
 package plan
 
-import "github.com/neil1taylor/vsphere-2-vpc/internal/help"
+import "github.com/neil1taylor/vm-2-vpc/internal/help"
 
 // CopyVolume is how a target volume is made for the copy. A volume made on a faster profile during the copy is
 // lowered to the plan's profile before it is detached (issue 75). Zero IOPS and bandwidth mean the profile's own.

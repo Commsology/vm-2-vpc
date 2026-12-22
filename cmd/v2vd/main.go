@@ -22,16 +22,16 @@ import (
 
 	"github.com/IBM/go-sdk-core/v5/core"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/api"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/auth"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/moves"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/runner"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/sources"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/tlsutil"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/version"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vsphere-2-vpc/web"
+	"github.com/neil1taylor/vm-2-vpc/internal/api"
+	"github.com/neil1taylor/vm-2-vpc/internal/auth"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/moves"
+	"github.com/neil1taylor/vm-2-vpc/internal/runner"
+	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/neil1taylor/vm-2-vpc/internal/tlsutil"
+	"github.com/neil1taylor/vm-2-vpc/internal/version"
+	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/neil1taylor/vm-2-vpc/web"
 )
 
 // keptSweepEvery is how often v2vd looks for kept failed bare metal servers whose time has come.
@@ -304,7 +304,7 @@ func serve(ctx context.Context, cfg config, d serveDeps) error {
 	// first sweep carries out one that came while v2vd was stopped (spec 3.9)
 	run.KeepSweeping(keptSweepEvery)
 	deps := api.Deps{Auth: gate, Moves: d.Moves, Runner: run, VPC: d.Lister, Settings: settingsOf(cfg), UI: web.Dist(),
-		Sources: d.Moves.Sources, AgentFiles: moves.AgentFiles(d.Moves.Store.Dir())}
+		SettingsNow: func() api.Settings { return settingsNow(cfg, d.Moves.Sources) }, Sources: d.Moves.Sources, AgentFiles: moves.AgentFiles(d.Moves.Store.Dir())}
 	if d.CheckSource != nil {
 		deps.SourceCheck = &sources.Checker{Check: d.CheckSource, Now: time.Now}
 	}

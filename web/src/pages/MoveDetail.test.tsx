@@ -572,4 +572,43 @@ describe('the live stream', () => {
       expect(await screen.findByText(/could not be exported/)).toBeTruthy();
     });
   });
+
+  describe('agent file', () => {
+    const agentPlan = { ...plan, mode: 'warm', sourceMode: 'agent' };
+    const stub = () => {
+      vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }));
+      return vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    };
+    const file = { text: 'AGENT', headers: { 'Content-Disposition': 'attachment; filename="v2v-guest"', 'X-Install-Command': 'sudo ./v2v-guest install' } };
+
+    test('a running agent move offers the move\'s agent file, saves it under its name and shows its install command', async () => {
+      const click = stub();
+      const fake = await open(viewOf({ plan: agentPlan }), { 'GET /moves/m1a2b3c4/agent': file });
+      press('Download agent file');
+      await waitFor(() => expect(click).toHaveBeenCalled());
+      expect(fake.called('GET', '/moves/m1a2b3c4/agent')[0].query.toString()).toBe('');
+      expect(await screen.findByText('sudo ./v2v-guest install')).toBeTruthy();
+      expect(screen.queryByText('AGENT')).toBeNull();
+    });
+
+    test('a refused download shows v2vd\'s message and saves nothing', async () => {
+      const click = stub();
+      await open(viewOf({ plan: agentPlan }), {
+        'GET /moves/m1a2b3c4/agent': { status: 404, json: { error: 'move m1a2b3c4 has no agent file to download', next: 'try again', code: 'agent-file-unavailable' } },
+      });
+      press('Download agent file');
+      expect(await screen.findByText(/has no agent file to download/)).toBeTruthy();
+      expect(click).not.toHaveBeenCalled();
+    });
+
+    test('a move that is not an agent move, or has ended, does not offer it', async () => {
+      await open(viewOf());
+      expect(buttons()).not.toContain('Download agent file');
+    });
+
+    test('an ended agent move does not offer it', async () => {
+      await open(viewOf({ plan: agentPlan, outcome: { status: 'succeeded' } }));
+      expect(buttons()).not.toContain('Download agent file');
+    });
+  });
 });

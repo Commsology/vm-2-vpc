@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
 )
 
 // scriptedControl is an agent whose answers to a command are a list: each look at the status gets the next one, and the last
@@ -228,5 +228,36 @@ func TestAgentStopperSilenceNamesTheWatchdogAndDoesNotSayTheServerMayStillBeFroz
 	}
 	if !strings.Contains(err.Error(), "5 minutes") {
 		t.Errorf("the limit is not in %q", err.Error())
+	}
+}
+
+// A release that comes too late finds the stop confirmed: the agent is shutting the server down and the release is final.
+// Release says so, with the code the engine acts on, at the first look that shows the confirmation, whether the agent still
+// runs its command or its link has ended with the power off (#915).
+func TestAgentStopperReleaseSaysTheStopWasConfirmedWhileTheAgentStillRuns(t *testing.T) {
+	s, _ := stopper()
+	c := &scriptedControl{script: []statusStep{confirmed()}}
+	err := s.Release(context.Background(), c)
+	if help.CodeOf(err) != "agent-stop-confirmed" {
+		t.Fatalf("err %v", err)
+	}
+	if c.looks != 1 {
+		t.Fatalf("%d looks", c.looks)
+	}
+}
+
+func TestAgentStopperReleaseSaysTheStopWasConfirmedWhenTheLinkEndedWithThePowerOff(t *testing.T) {
+	s, _ := stopper()
+	c := &scriptedControl{script: []statusStep{running(), {st: AgentStatus{Error: guestlink.LinkEnded, Report: guestlink.Report{Final: true}}}}}
+	if err := s.Release(context.Background(), c); help.CodeOf(err) != "agent-stop-confirmed" {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestAgentStopperReleaseThatThawedTheStopReportsNoConfirmation(t *testing.T) {
+	s, _ := stopper()
+	c := &scriptedControl{script: []statusStep{running(), {st: AgentStatus{Report: guestlink.Report{Abandoned: true, Error: "the final pass failed: context canceled"}}}}}
+	if err := s.Release(context.Background(), c); err != nil {
+		t.Fatal(err)
 	}
 }

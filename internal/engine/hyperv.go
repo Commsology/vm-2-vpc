@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/hyperv"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/worker"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/hyperv"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
 // A Hyper-V move (plan 2026-11-27-hyperv-source, Task 2) reads a machine that has a power state, like a vSphere move, and
@@ -42,7 +42,7 @@ func (r *run) fallsBack(step string) bool {
 	if !r.sd.fallback[step] {
 		return false
 	}
-	if (r.hyperv() || r.ocpv()) && r.bareMetal() && !bmCouldRunGuest(step) {
+	if (r.hyperv() || r.ocpv() || r.classic()) && r.bareMetal() && !bmCouldRunGuest(step) {
 		// onto a bare metal server, every step before the restart fails with the VM stopped by then, or not stopped at all
 		return r.stopStarted()
 	}

@@ -14,8 +14,8 @@ import (
 
 	"github.com/masterzen/winrm"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
-	"github.com/neil1taylor/vsphere-2-vpc/internal/tlsutil"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/tlsutil"
 )
 
 // ParsePin turns the text of HYPERV_CERT_SHA256 into 64 lower-case hex digits. Colons and spaces between the digits are

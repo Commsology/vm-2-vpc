@@ -5,7 +5,7 @@ package warm
 import (
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/plan"
+	"github.com/neil1taylor/vm-2-vpc/internal/plan"
 )
 
 // Pass is one finished copy pass: how many bytes it moved and how long it took.

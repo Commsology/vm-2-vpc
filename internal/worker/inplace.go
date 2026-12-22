@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/help"
+	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
 // dirtyText is what virt-v2v prints when it refuses an NTFS volume that was not shut down cleanly (P-10.3).

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/pkgmirror"
+	"github.com/neil1taylor/vm-2-vpc/internal/pkgmirror"
 )
 
 // checkedFacts is what BareMetalCheck returns for an Ubuntu guest without ionic whose sources name etc.
@@ -128,5 +128,32 @@ func TestFetchDriverPackagesRefusesUnsafeInput(t *testing.T) {
 	}
 	if len(r.scripts) != 0 {
 		t.Error("a script ran")
+	}
+}
+
+const grubOut = "deb grub-efi-amd64_2.12-1ubuntu7_amd64.deb grub-efi-amd64 2.12-1ubuntu7\ndeb shim-signed_1.58+15.8-0ubuntu1_amd64.deb shim-signed 1.58+15.8-0ubuntu1\n"
+
+// The UEFI packages go to their own cache, so the driver packages fetched before them are not removed (D358), and they
+// are fetched whatever the kernel has.
+func TestFetchUEFIPackagesUseTheirOwnCacheAndNeedNoKernelDriverFact(t *testing.T) {
+	s, r := newSession(func(string) (string, error) { return grubOut, nil })
+	s.Resolve = testResolve
+	f := checkedFacts(t, map[string]string{"sources.list": "deb http://archive.ubuntu.com/ubuntu noble main\n"})
+	f.HasIonic = true
+	got, err := s.FetchUEFIPackages(context.Background(), []string{"sdb"}, "", f, []string{"grub-efi-amd64", "shim-signed"}, PackageSources{System: "ubuntu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Name != "grub-efi-amd64" {
+		t.Errorf("packages %+v", got)
+	}
+	sc := r.last()
+	for _, w := range []string{"PKGS='grub-efi-amd64 shim-signed'", "NIC_DRIVER='uefi'", "CACHE='" + UEFICache + "'"} {
+		if !strings.Contains(sc, w) {
+			t.Errorf("script lacks %q", w)
+		}
+	}
+	if UEFICache == DriverCache {
+		t.Error("the UEFI packages share the driver cache")
 	}
 }

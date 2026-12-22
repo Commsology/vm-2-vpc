@@ -1,4 +1,4 @@
-module github.com/neil1taylor/vsphere-2-vpc
+module github.com/neil1taylor/vm-2-vpc
 
 go 1.27
 

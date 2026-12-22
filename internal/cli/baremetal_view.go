@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vsphere-2-vpc/internal/store"
+	"github.com/neil1taylor/vm-2-vpc/internal/store"
 )
 
 // driverResult is the network card driver step of a bare metal move in one word: "not needed" when the guest's kernel
@@ -46,6 +46,7 @@ func printBareMetal(w io.Writer, v statusView) {
 	}
 	fmt.Fprintf(w, "target: %s %s, profile %s, image %s\n", kind, dashed(b.ServerID), profile, dashed(b.ImageName))
 	if t := rec.Plan.Target.BareMetal; t != nil {
+		named := false
 		for _, m := range t.Disks {
 			name := fmt.Sprintf("disk %d", m.DiskKey)
 			if m.Disk != "" {
@@ -58,9 +59,17 @@ func printBareMetal(w io.Writer, v statusView) {
 			}
 			where := fmt.Sprintf("drive %d", m.Drive)
 			if m.Drive >= 0 && m.Drive < len(b.Drives) {
-				where += " (" + b.Drives[m.Drive].Path + ")"
+				gb := m.DriveGB
+				if sz := b.Drives[m.Drive].SizeBytes; sz > 0 {
+					gb = int(sz / 1e9)
+				}
+				where += fmt.Sprintf(" (%d GB; named %s in the RAM environment the copy ran in)", gb, b.Drives[m.Drive].Path)
+				named = true
 			}
 			fmt.Fprintf(w, "  %s on %s\n", name, where)
+		}
+		if named {
+			fmt.Fprintln(w, "  the running guest can name the same drive differently from the RAM environment, so find a drive by its position and size, not by the device name above")
 		}
 	}
 	if r := driverResult(b); r != "" {
