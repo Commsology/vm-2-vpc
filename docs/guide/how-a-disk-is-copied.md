@@ -105,7 +105,7 @@ The copy time is the used data divided by the speed, plus the time to write zero
 ### Limits
 
 - Only ext4 has a reader for Classic cold moves. XFS is read whole until an XFS reader exists.
-- The list of the 4.0 TB server's root file system was 68.5 GB for 4.3 GB of files. The cause is not confirmed. A 3.6 TB ext4 file system with the default of one inode for each 16 KiB has about 250 million inodes, whose tables take about 64 GiB. The block bitmaps count those tables as used even if the file system never wrote them. Issue 681 tracks confirming this and skipping the tables.
+- The list of the 4.0 TB server's root file system was 68.5 GB for 4.3 GB of files. The cause is not confirmed. A 3.6 TB ext4 file system with the default of one inode for each 16 KiB has about 250 million inodes, whose tables take about 64 GiB. The block bitmaps count those tables as used even if the file system never wrote them. [Issue 681](https://github.com/neil1taylor/vm-2-vpc/issues/681) tracks confirming this and skipping the tables.
 - The 64 GiB of zeros on a boot disk is written, not skipped. A small disk gains little from a used-block copy.
 
 ## Method 3: File-level copy

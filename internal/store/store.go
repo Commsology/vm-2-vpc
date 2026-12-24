@@ -161,7 +161,7 @@ type Warm struct {
 	Agent []AgentDisk `json:"agent,omitempty"`
 }
 
-// AgentDisk is what an agent move shows of one disk (the warm-agent spec, 8.4).
+// AgentDisk is what an agent move shows of one disk (spec docs/specs/2026-12-04-warm-agent.md, 8.4).
 type AgentDisk struct {
 	Name        string `json:"name"`
 	BytesCopied int64  `json:"bytesCopied"`

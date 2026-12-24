@@ -1,4 +1,4 @@
-// Package guestcopy is the agent's first copy of a Linux disk (the warm-agent spec, section 8.3).
+// Package guestcopy is the agent's first copy of a Linux disk (spec docs/specs/2026-12-04-warm-agent.md, section 8.3).
 // It reads only the blocks a filesystem uses, sends every skipped range as a zero range, and sends the result to the
 // worker as guestlink frames in 64 KiB-aligned ranges that the worker confirms after it has flushed them.
 package guestcopy

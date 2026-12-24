@@ -73,7 +73,7 @@ type Plan struct {
 	// Warm holds the copy settings of a warm move. Nil in a warm plan means the defaults.
 	Warm *WarmSettings `yaml:"warm,omitempty" json:"warm,omitempty"`
 	// SourceMode is how the move reads the machine when its source kind has more than one way: empty is the kind's own
-	// way, and "agent" is a warm move through an agent inside the guest (the warm-agent spec).
+	// way, and "agent" is a warm move through an agent inside the guest (docs/specs/2026-12-04-warm-agent.md).
 	SourceMode string `yaml:"sourceMode,omitempty" json:"sourceMode,omitempty"`
 	// Agent holds the settings of an agent move. Nil in an agent plan means the defaults.
 	Agent *AgentSettings `yaml:"agent,omitempty" json:"agent,omitempty"`

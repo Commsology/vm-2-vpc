@@ -1,5 +1,5 @@
 // Package classiccopy copies a Classic server's source disk onto its target volume, reading only the blocks that its ext4
-// filesystems use (the classic-sources spec, step 6, D326, D327). The worker sees the source disk only as
+// filesystems use (spec docs/specs/2026-12-03-classic-sources.md, step 6, D326, D327). The worker sees the source disk only as
 // a read-only block device, so the package reads the partition table and each ext4 partition's block bitmaps itself, with no
 // mount and no help from the kernel, copies those blocks, and checks each copied ext4 partition with a read-only fsck. XFS
 // and every other type are read whole.

@@ -1,4 +1,4 @@
-// Command v2v-guest is the agent that runs inside a guest being moved warm (the warm-agent spec).
+// Command v2v-guest is the agent that runs inside a guest being moved warm (spec docs/specs/2026-12-04-warm-agent.md).
 // It is one static file per move: the tool appends the move's settings (worker address and pinned certificate, the
 // agent's own key) to the binary, so no secret is ever typed or passed on a command line.
 //

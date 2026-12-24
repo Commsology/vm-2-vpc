@@ -1,5 +1,5 @@
 // Package objectstore is the small part of IBM Cloud Object Storage that a Classic move by image export needs (spec
-// the classic-sources spec, section 5.5): make a bucket of the move's own, list its objects, read the end of
+// docs/specs/2026-12-03-classic-sources.md, section 5.5): make a bucket of the move's own, list its objects, read the end of
 // a VHD to learn the disk's size, and delete objects and the bucket. It speaks the S3 API with an IAM token that it gets from
 // an API key. The key and the token are removed from every error.
 //

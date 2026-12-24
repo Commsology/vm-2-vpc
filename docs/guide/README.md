@@ -72,3 +72,12 @@ When a move fails, and when you finish:
 36. [Export move records from v2v for an audit or a removal](export-records.md)
 37. [Remove v2vd and its control VSI with Terraform](remove-with-terraform.md)
 
+Build a source to practise on. These pages are in private repositories, so their links work for the owner only until the repositories are published:
+
+- [Build a KVM host on IBM Cloud VPC to practise a move](https://github.com/neil1taylor/v2v-lab-kvm-proxmox/blob/initial-pages/docs/build-kvm-host.md)
+- [Build a Proxmox VE host on IBM Cloud VPC to practise a move](https://github.com/neil1taylor/v2v-lab-kvm-proxmox/blob/initial-pages/docs/build-proxmox-host.md)
+- [Build a VirtualBox host on IBM Cloud VPC to practise a move](https://github.com/neil1taylor/v2v-lab-virtualbox-xen/blob/initial-pages/docs/build-virtualbox-host.md)
+- [Build a Xen host on IBM Cloud VPC to practise a move](https://github.com/neil1taylor/v2v-lab-virtualbox-xen/blob/initial-pages/docs/build-xen-host.md)
+- [Build a Hyper-V host on IBM Cloud VPC to practise a move](https://github.com/neil1taylor/v2v-lab-hyperv/blob/initial-pages/docs/build-hyperv-host.md)
+- [Prepare disk images to practise a move with v2v](https://github.com/neil1taylor/v2v-lab-physical-and-images/blob/initial-pages/docs/prepare-disk-images.md)
+- [Build a stand-in machine for a physical-server move](https://github.com/neil1taylor/v2v-lab-physical-and-images/blob/initial-pages/docs/build-stand-in-machine.md)

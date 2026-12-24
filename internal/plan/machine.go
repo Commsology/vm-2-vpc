@@ -7,7 +7,7 @@ import (
 )
 
 // Machine names the machine a machine plan moves: a Linux machine that is not a Classic server and not on a hypervisor the tool
-// reads, reachable only through the agent the customer installs on it (the warm-agent spec, 8.4, D369).
+// reads, reachable only through the agent the customer installs on it (spec docs/specs/2026-12-04-warm-agent.md, 8.4, D369).
 // The plan holds no password and no key: the tool never logs in to the machine.
 type Machine struct {
 	// Address is the address the machine's agent connects to the worker from, as the VPC sees it (behind a NAT, the NAT's

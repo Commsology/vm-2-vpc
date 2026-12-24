@@ -17,7 +17,7 @@ import (
 	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
-// A Classic move (the classic-sources spec, section 5.2) reads a server that is running or off. The
+// A Classic move (spec docs/specs/2026-12-03-classic-sources.md, section 5.2) reads a server that is running or off. The
 // target is made first and the source keeps running until the target exists. The tool then stops the server, starts
 // Classic's rescue system on it, logs in once with the root password Classic holds, and swaps to the move's own key. The
 // worker reads each disk read-only through the copy agent and writes its used blocks onto the target's volume, where the shared

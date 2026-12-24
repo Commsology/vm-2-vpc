@@ -1,4 +1,4 @@
-// Package guestcompare is the block checksum compare of the warm agent (the warm-agent spec,
+// Package guestcompare is the block checksum compare of the warm agent (spec docs/specs/2026-12-04-warm-agent.md,
 // section 5). The agent reads every block of a source disk, hashes it, and sends the hashes to the worker, which keeps the
 // hash of every block it wrote and answers with the blocks that differ; the agent then sends only those. It also runs the
 // self-check before switchover: a difference the tracker did not mark means the tracker missed a write.

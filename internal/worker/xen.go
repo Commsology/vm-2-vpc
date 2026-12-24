@@ -5,7 +5,7 @@ import "strings"
 // A Classic Windows server carries Xen PV drivers. virt-v2v leaves them in the converted copy, and on VPC the first boot
 // stops with 0x0000DEAD ("What failed: xen.sys"). Switching them off in the converted copy lets it boot (S-515 W1, tested
 // on a shadow copy of a Windows Server 2022 Classic server). The change is made to the copy's SYSTEM hive only; the source
-// is never touched (the warm-agent spec section 7.3, D274).
+// is never touched (spec docs/specs/2026-12-04-warm-agent.md section 7.3, D274).
 
 // xenServices are the services the spike switched off.
 var xenServices = []string{"xenbus", "xenfilt", "xenvbd", "xenvif", "xennet", "xeniface", "xenagent", "XenSvc", "xenbus_monitor", "XenInstall"}

@@ -6,7 +6,7 @@ import (
 	"github.com/neil1taylor/vm-2-vpc/internal/help"
 )
 
-// Limits and defaults of the agent settings (the warm-agent spec, 7.1 and D255, D258).
+// Limits and defaults of the agent settings (spec docs/specs/2026-12-04-warm-agent.md, 7.1 and D255, D258).
 const (
 	defaultAgentFinalPassSeconds = 60
 	// defaultAgentWindowsFinalPassSeconds is the limit of a Windows source: its tracker missed writes in every lab move (#866), so

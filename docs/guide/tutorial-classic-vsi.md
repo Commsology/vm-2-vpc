@@ -61,7 +61,7 @@ export V2V_TLS_FINGERPRINT=<certificate fingerprint of v2vd>
 export IC_API_KEY=<your API key>
 ```
 
-The Classic server in this page is `v2v-lab-lin`, Ubuntu 24.04, with a 25 GB boot disk, a 2 GB swap disk and a 25 GB data disk, in the Frankfurt data centre `fra02`. Its Classic id is 0000005. The VPC is `v2v-lab-vpc`, zone `eu-de-3`, in resource group `vsphere-2-vpc-rg`.
+The Classic server in this page is `v2v-lab-lin`, Ubuntu 24.04, with a 25 GB boot disk, a 2 GB swap disk and a 25 GB data disk, in the Frankfurt data centre `fra02`. Its Classic id is 160612154. The VPC is `v2v-lab-vpc`, zone `eu-de-3`, in resource group `vsphere-2-vpc-rg`.
 
 ## Step 1: Record the checksums on the Classic server
 
@@ -115,7 +115,7 @@ Select **Sources** in the navigation of the web interface. The page lists the sa
 `v2vd` saves every plan it makes, and the web interface lists the saved plans. Make the plan with the command. Each option names one thing:
 
 - `--source classic-vsi` reads the server from the Classic API.
-- `--vm 0000005` is the Classic id of the server, from the `id` column of `ibmcloud sl vs list`.
+- `--vm 160612154` is the Classic id of the server, from the `id` column of `ibmcloud sl vs list`.
 - `--subnet v2v-lab-subnet` is the name of the VPC subnet that the new server goes in. `ibmcloud is subnets` lists the names.
 - `--security-group v2v-lab-sg` is the name of a security group in that subnet's VPC. The new server and the worker both get it, and it must allow SSH from the control server. `ibmcloud is security-groups` lists the names.
 - `--ssh-key v2v-lab-key` is the name of an SSH key in the region. `ibmcloud is keys` lists the names.
@@ -125,7 +125,7 @@ Select **Sources** in the navigation of the web interface. The page lists the sa
 
 ```sh
 mkdir -p plans
-v2v plan --source classic-vsi --vm 0000005 --subnet v2v-lab-subnet --security-group v2v-lab-sg --ssh-key v2v-lab-key --worker-prebuilt --tag project:vsphere-2-vpc -o plans/classic-lin7.yaml
+v2v plan --source classic-vsi --vm 160612154 --subnet v2v-lab-subnet --security-group v2v-lab-sg --ssh-key v2v-lab-key --worker-prebuilt --tag project:vsphere-2-vpc -o plans/classic-lin7.yaml
 ```
 
 The command checks the plan and prints every warning. The output shows six warnings and the line that names the plan file. The plan has three disks, because it leaves out the 64 MB configuration disk and the CD device. The warning about the copy prints the disk total as 56 GB, in decimal gigabytes; that is the 52 GiB of the three disks:
@@ -291,7 +291,7 @@ After a successful move the tool powers the Classic server off, so that two copi
 After the move of 11 December 2026 the Classic server was halted: `getPowerState` returned `HALTED` and `getActiveTransactions` returned `[]` (`T-classic-vsi-runs/p14-11`). To compare the two copies, start the Classic server with the Classic API call `powerOn`. In that run the call returned `true`, the state stayed `HALTED` for about 60 seconds while Classic worked on the server, and then changed to `RUNNING`. When the server answered on port 22, it answered with the OpenSSH version of Ubuntu 24.04. The rescue system answers with the OpenSSH version of Rocky Linux 9, so the version shows which system you reached:
 
 ```sh
-ibmcloud sl call-api SoftLayer_Virtual_Guest powerOn --init 0000005
+ibmcloud sl call-api SoftLayer_Virtual_Guest powerOn --init 160612154
 ```
 
 When the server answers, run the checksums on it, through the control server as in Step 1, and read where its root file system is:
@@ -312,7 +312,7 @@ c780b448f11c4e8360742fc695d683b06c28b16fb76da9316fdd982d4bec34d4  /data/payload.
 
 The checksums on the Classic server were last compared on 5 December 2026. In the run of 11 December the key file of the Classic guest was not available, so the checksums on the Classic server were not read again; the checksums on the new server were read and are equal to the ones from Step 1 (`p14-08`). The call `powerOff` returned `true` and the state was `HALTED` at the next read, with no transaction.
 
-Both servers now run the same guest with the same files. Two copies of the guest are running, one in Classic and one in VPC, because this step started the Classic server by hand. Power the Classic server off again when the comparison is done, with `ibmcloud sl call-api SoftLayer_Virtual_Guest powerOff --init 0000005`.
+Both servers now run the same guest with the same files. Two copies of the guest are running, one in Classic and one in VPC, because this step started the Classic server by hand. Power the Classic server off again when the comparison is done, with `ibmcloud sl call-api SoftLayer_Virtual_Guest powerOff --init 160612154`.
 
 The **Moves** list shows the move with the status `succeeded` and the address of the new server.
 

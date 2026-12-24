@@ -1,5 +1,5 @@
 // Package guestagent is the command loop of the agent that runs inside a Linux guest being moved warm (spec
-// the warm-agent spec, 7.1 and 8.3). It dials the worker, runs each command the worker sends (the first
+// docs/specs/2026-12-04-warm-agent.md, 7.1 and 8.3). It dials the worker, runs each command the worker sends (the first
 // copy, a pass, a compare, the stop of the source, a release) by calling guesttrack, guestcopy, guestcompare and
 // guestcutover, and reports progress and the end of each command on the control stream.
 //

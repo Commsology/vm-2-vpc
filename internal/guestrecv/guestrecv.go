@@ -1,4 +1,4 @@
-// Package guestrecv is the receiver that runs on a move's worker for an agent move (the warm-agent spec,
+// Package guestrecv is the receiver that runs on a move's worker for an agent move (spec docs/specs/2026-12-04-warm-agent.md,
 // 8.3): it listens for the agent's TLS streams, writes what they carry onto the target volumes, keeps a hash file for each, and
 // takes its orders from the control side over a unix socket in its own folder. The control side reaches the socket through the
 // worker's SSH connection with `v2v-reader ctl`.

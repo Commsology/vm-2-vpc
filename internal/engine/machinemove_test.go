@@ -12,7 +12,7 @@ import (
 )
 
 // machineWorld is an agent world with no Classic account: a machine is moved through the agent the customer installs, and
-// the tool calls no Classic API for it (the warm-agent spec 8.4, D369).
+// the tool calls no Classic API for it (spec docs/specs/2026-12-04-warm-agent.md 8.4, D369).
 func newMachineWorld(t *testing.T) *agentWorld {
 	t.Helper()
 	a := newAgentWorld(t)

@@ -34,7 +34,7 @@ The diagram shows five numbered steps.
 ## Before you begin
 
 - A running `v2vd` with a Classic source ([Install v2vd on a control VSI with Terraform](install-with-terraform.md) and [Set up v2vd for Classic moves](setup-v2vd-for-classic-moves.md)).
-- A Classic Linux server that is started. The server in this page runs Ubuntu 24.04 with kernel 6.8, has 2 vCPUs, and has a boot disk of 25 GB, a swap disk of 2 GB and a data disk of 25 GB, in the Frankfurt data centre `fra02`. Its Classic id is `0000005`.
+- A Classic Linux server that is started. The server in this page runs Ubuntu 24.04 with kernel 6.8, has 2 vCPUs, and has a boot disk of 25 GB, a swap disk of 2 GB and a data disk of 25 GB, in the Frankfurt data centre `fra02`. Its Classic id is `160612154`.
 - `v2vd` must reach the server over SSH as `root` with the root password that Classic recorded for it, and the server must reach TCP port 9443 of the worker. The move opens that port in the security group for the length of the move and removes the rule at the end.
 - A VPC subnet, a security group and an SSH key in the region, and the worker image set on `v2vd`.
 - Set the address, the certificate fingerprint and the key for the command line. Replace the values with your own:
@@ -68,7 +68,7 @@ c780b448f11c4e8360742fc695d683b06c28b16fb76da9316fdd982d4bec34d4  /data/payload.
 Run this on your workstation. `--source classic-vsi` reads the server from the Classic API, and `--warm` makes the plan a warm move that the in-guest agent copies. The command reads the server's disks, sizes, addresses and power state, proposes a profile, and writes the plan file. The warnings say what the move does to the Classic server and what the plan leaves out:
 
 ```sh
-v2v plan --warm --source classic-vsi --vm 0000005 --subnet v2v-lab-subnet --security-group v2v-lab-sg --ssh-key v2v-lab-key --worker-prebuilt --tag project:vsphere-2-vpc -o plans/classic-lin-warm.yaml
+v2v plan --warm --source classic-vsi --vm 160612154 --subnet v2v-lab-subnet --security-group v2v-lab-sg --ssh-key v2v-lab-key --worker-prebuilt --tag project:vsphere-2-vpc -o plans/classic-lin-warm.yaml
 ```
 
 ```
@@ -85,7 +85,7 @@ The warning about the copy prints 56 GB because the tool adds up the disk sizes 
 
 The plan file needs no edits. It has `mode: warm` and `sourceMode: agent`, three disks (the boot disk of 26 GB, a data disk of 10 GB and a data disk of 25 GB), and it leaves out the 64 MB configuration disk. Read the warnings before you start: the Classic server is stopped at the switchover and bills until you cancel it in Classic.
 
-You can make the same plan in the web interface. Choose **Plan a move**, choose **Classic virtual server**, type the Classic id `0000005` and choose **Find server**. On the Network step, choose the subnet `v2v-lab-subnet` and the security group `v2v-lab-sg`. On the Proposed plan step, choose **Warm**, choose the SSH key `v2v-lab-key`, and choose **Propose plan**. The page shows the profile, the mode `warm`, three disks, no refusals and the six warnings:
+You can make the same plan in the web interface. Choose **Plan a move**, choose **Classic virtual server**, type the Classic id `160612154` and choose **Find server**. On the Network step, choose the subnet `v2v-lab-subnet` and the security group `v2v-lab-sg`. On the Proposed plan step, choose **Warm**, choose the SSH key `v2v-lab-key`, and choose **Propose plan**. The page shows the profile, the mode `warm`, three disks, no refusals and the six warnings:
 
 ![The Proposed plan step of Plan a move for the Classic server v2v-lab-lin, with Warm chosen. The summary shows profile cx3d-2x5, mode warm, 3 disks, 0 refusals and 6 warnings, and the first two warnings are shown.](images/classic-linux-warm-00-plan-a-move.png)
 
@@ -204,7 +204,7 @@ c780b448f11c4e8360742fc695d683b06c28b16fb76da9316fdd982d4bec34d4  /data/payload.
 Two files kept changing while the move ran: the append log and `churn.bin`. Compare them with the source after the switchover. Start the Classic server again first. Run this on your workstation:
 
 ```sh
-ibmcloud sl call-api SoftLayer_Virtual_Guest powerOn --init 0000005
+ibmcloud sl call-api SoftLayer_Virtual_Guest powerOn --init 160612154
 ```
 
 On the Classic server, the checksums of `churn.bin` and `append.log` are the same as on the new server, and the last line of the log is the moment of the freeze (last time 22:56:17). The new server shows:

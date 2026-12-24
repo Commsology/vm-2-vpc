@@ -350,8 +350,8 @@ The table lists each server's id, host name, private address and data centre:
 
 ```
 id          hostname      domain    cpu   memory   public_ip        private_ip      datacenter   action
-0000005   v2v-lab-lin   v2v.lab   2     4096     <public address> 10.215.86.115   fra02
-0000006   v2v-lab-win   v2v.lab   2     4096     <public address> 10.215.86.67    fra02
+160612154   v2v-lab-lin   v2v.lab   2     4096     <public address> 10.215.86.115   fra02
+160612158   v2v-lab-win   v2v.lab   2     4096     <public address> 10.215.86.67    fra02
 ```
 
 The `id` column is the value of `--vm` in a plan. On the control server (`ssh -i v2v-lab-key ubuntu@<control server address>`), check that the Classic server's private address answers. A Linux server answers SSH on port 22, and a Windows server answers remote desktop on port 3389; check the port of your server:

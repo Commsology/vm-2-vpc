@@ -14,7 +14,7 @@ import (
 	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
 )
 
-// Making a Classic boot disk smaller so that it fits a bare metal drive (the bare-metal-target spec,
+// Making a Classic boot disk smaller so that it fits a bare metal drive (spec docs/specs/2026-11-30-bare-metal-target.md,
 // section 22). The source is read-only and is never changed: the used blocks of the boot disk are written into a sparse image
 // file, and the last ext4 file system and its partition are made smaller on that image. The image is then copied to the drive
 // as any source is.

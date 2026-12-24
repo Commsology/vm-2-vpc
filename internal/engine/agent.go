@@ -22,7 +22,7 @@ import (
 	"github.com/neil1taylor/vm-2-vpc/internal/worker"
 )
 
-// An agent move (the warm-agent spec, 7.1 and 8.4) is a warm move of a Classic server whose disks are
+// An agent move (spec docs/specs/2026-12-04-warm-agent.md, 7.1 and 8.4) is a warm move of a Classic server whose disks are
 // read by an agent inside the guest: the worker runs a receiver that the agent dials, the agent copies the used blocks and
 // then streams the blocks that changed, and the source is stopped by a final pass that the cutover (task #525) carries out.
 // The catch-up rule, the abandon rule and the switchover requests are the warm move's; the pass source is the agent.
