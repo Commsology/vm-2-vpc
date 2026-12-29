@@ -18,7 +18,7 @@ A control VSI in a subnet with no public gateway cannot download anything. The b
 
 - **Control VSI:** the virtual server that runs `v2vd`, the server of v2v.
 - **Public gateway:** the VPC resource that gives a subnet's servers access to the internet. A subnet with no public gateway has no internet access.
-- **Bundle:** one archive, `v2v-bundle-<version>.tar.gz`, that holds `v2vd`, `v2v`, `install.sh`, `check-tagging.sh`, `v2vd.service`, the worker image build script and its build file, and `SHA256SUMS`.
+- **Bundle:** one archive, `v2v-bundle-<version>.tar.gz`, that holds `v2vd`, `v2v`, `install.sh`, `check-tagging.sh`, `v2vd.service`, the worker image build script and its build file, the four files that build the [physical machine boot image](physical-servers.md), and `SHA256SUMS`.
 - **Prebuilt worker image:** a VPC image that already holds every package a worker installs when it starts, and the virtio-win ISO. `V2V_WORKER_IMAGE` names it.
 - **Worker:** the short-lived server that copies a machine's disks during one move.
 
@@ -55,7 +55,7 @@ ibmcloud resource tag-attach --tag-names <tag> --resource-name v2v-tagging-vpe
 ibmcloud resource tag-attach --tag-names <tag> --resource-name v2v-vpe-sg
 ```
 
-The target is the same in every region: `ibmcloud is endpoint-gateway-targets` lists it in eu-de and in us-south . Check that the name resolves and that the tagging API answers through the gateway: the install log shows the result.
+The target is the same in every region: `ibmcloud is endpoint-gateway-targets` lists it in eu-de and in us-south. Check that the name resolves and that the tagging API answers through the gateway: the install log shows the result.
 
 If the VPC uses a custom DNS resolver (DNS Services), that resolver answers the gateway's name only when DNS resolution binding is set up for it; check that first if the name does not resolve.
 
@@ -69,7 +69,7 @@ On the laptop, build the bundle:
 make bundle
 ```
 
-The archive is `bin/v2v-bundle-<version>.tar.gz`. `tar tzf` on it lists eight files. The build refuses a `v2vd` or `v2v` that is not a Linux x86-64 program.
+The archive is `bin/v2v-bundle-<version>.tar.gz`. `tar tzf` on it lists twelve files. The build refuses a `v2vd` or `v2v` that is not a Linux x86-64 program.
 
 Unpack it on the laptop, then build the worker image from the build subnet. The script runs on the laptop, needs the IBM Cloud API key in `IBMCLOUD_API_KEY`, and takes several minutes. It logs in and targets the region and resource group in a private, temporary CLI home, so your own `ibmcloud` login and target do not change, and it stops if the target is not the region you gave:
 

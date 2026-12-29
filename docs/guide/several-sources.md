@@ -11,7 +11,7 @@ Key to the diagram:
 1. One v2vd plans and runs moves from every source it lists
 2. Each source has its own login and its own sources-file entry
 
-A **source** is one connection that `v2vd` reads servers from: a vCenter, a Veeam Backup & Replication (VBR) server, a Hyper-V host or an OpenShift Virtualization cluster. Before this page, `v2vd` had at most one of each, set by the `GOVC_*`, `VBR_*`, `HYPERV_*` and `OCPV_*` variables. Those variables still work. This page adds sources that you name yourself, such as `london-vc` and `paris-vc`.
+A **source** is one connection that `v2vd` reads servers from: a vCenter, a Veeam Backup & Replication (VBR) server, a Hyper-V host, an OpenShift Virtualization cluster or a Classic account. Without a sources file, `v2vd` has at most one of each, set by the `GOVC_*`, `VBR_*`, `HYPERV_*`, `OCPV_*` and `CLASSIC_*` variables. Those variables still work. This page adds sources that you name yourself, such as `london-vc` and `paris-vc`.
 
 ## Terms used in this page
 
@@ -119,7 +119,7 @@ sources:
     ip: 10.40.0.7
 ```
 
-The keys are `name`, `kind`, `url`, `thumbprint`, `ip`, `caPem`, `insecureTls`, `share`, `smbNoEncryption` and `default`. They are the fields of Table 1, with the camel-case spelling for the three that have more than one word. `caPem` holds the certificate inline, as a block:
+The keys are `name`, `kind`, `url`, `thumbprint`, `ip`, `caPem`, `insecureTls`, `share`, `smbNoEncryption`, `allowRescue` and `default`. They are the fields of Table 1, with the camel-case spelling for the four that have more than one word. `caPem` holds the certificate inline, as a block:
 
 ```yaml
     caPem: |

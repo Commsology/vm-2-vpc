@@ -12,11 +12,11 @@ Key to the diagram:
 2. The worker writes the disks to volumes
 3. v2vd starts the new server; a Veeam move is always cold
 
-A Veeam move is the second source of `v2v`. The first source is a running vSphere VM. Both sources end the same way: a new virtual server with its own boot volume and data volumes, in a subnet you choose. A Veeam move never touches the machine that was backed up. It reads the backup, not the machine.
+A Veeam move starts from a backup and not from a running machine. It ends the same way as a vSphere move: a new virtual server with its own boot volume and data volumes, in a subnet you choose. A Veeam move never touches the machine that was backed up. It reads the backup, not the machine.
 
 ## Terms used in this page
 
-- **VBR server:** the Veeam Backup & Replication server that holds the backups. `v2vd` talks to one VBR server.
+- **VBR server:** the Veeam Backup & Replication server that holds the backups. `v2vd` can read more than one; see [several sources](several-sources.md).
 - **Restore point:** one backup of one machine, at one time, held by VBR.
 - **Control VSI:** the always-on virtual server that runs `v2vd`. It plans each move, creates and deletes every other resource, and keeps the records.
 - **Worker VSI:** a short-lived virtual server, one for each move. It reads the backup disks, converts the guest with `virt-v2v` and writes the new volumes. It is deleted when the copy is done.

@@ -289,7 +289,7 @@ A caller outside the access group answers 403:
 
 ## Open the reference from the web interface
 
-The web interface has an **API reference** link at the foot of its side navigation. It opens `/api/v1/openapi.yaml` on the same `v2vd` in a new tab. `v2vd` serves that file from its own program, so the link works on a control server with no internet access, and the browser sends the session cookie, so the file opens for the signed-in user. A browser may show the YAML or save it, depending on how it treats the `application/yaml` content type.
+The web interface has an **API reference** link at the foot of its side navigation. It opens the interactive page, `/api/docs`, on the same `v2vd` in a new tab. The description itself is at `/api/v1/openapi.yaml`. `v2vd` serves both from its own program, so the link works on a control server with no internet access. The page reads the description with your session cookie, so sign in to the web interface first.
 
 ## Next steps
 

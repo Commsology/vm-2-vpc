@@ -100,12 +100,12 @@ The partition table of a disk may be unreadable. Then the worker reads the whole
 
 ### Time and downtime
 
-The copy time is the used data divided by the speed, plus the time to write zeros to the gaps of a boot disk, plus the time of the check. A Classic cold move keeps the server stopped for all of it. A lab move of a Classic virtual server with three disks that total 56 GB wrote 39.5 GB instead of 55.8 GB, and the copy step took 3 minutes 37 seconds instead of 4 minutes 40 seconds. A lab move of a Classic bare metal server with one 4.0 TB disk copied 70.3 GB and zeroed 64.6 GB, which is 3.4 per cent of the disk, and the copy step took 16 minutes 26 seconds.
+The copy time is the used data divided by the speed, plus the time to write zeros to the gaps of a boot disk, plus the time of the check. A Classic cold move keeps the server stopped for all of it. A lab move of a Classic virtual server with three disks that total 56 GB wrote 39.5 GB instead of 55.8 GB, and the copy step took 3 minutes 37 seconds instead of 4 minutes 40 seconds. A lab move of a Classic bare metal server with one 4.0 TB disk copied 7.9 GB and zeroed 65.6 GB, which together are 1.8 per cent of the disk, and the copy step took 3 minutes 52 seconds.
 
 ### Limits
 
 - Only ext4 has a reader for Classic cold moves. XFS is read whole until an XFS reader exists.
-- The list of the 4.0 TB server's root file system was 68.5 GB for 4.3 GB of files. The cause is not confirmed. A 3.6 TB ext4 file system with the default of one inode for each 16 KiB has about 250 million inodes, whose tables take about 64 GiB. The block bitmaps count those tables as used even if the file system never wrote them. [Issue 681](https://github.com/neil1taylor/vm-2-vpc/issues/681) tracks confirming this and skipping the tables.
+- A 3.6 TB ext4 file system with the default of one inode for each 16 KiB has about 250 million inodes, whose tables take about 64 GiB. The block bitmaps count those tables as used even if the file system never wrote them. v2v does not read the tables that were never written ([issue 681](https://github.com/neil1taylor/vm-2-vpc/issues/681)). In a lab move of the 4.0 TB server it left 62.4 GB of them unread.
 - The 64 GiB of zeros on a boot disk is written, not skipped. A small disk gains little from a used-block copy.
 
 ## Method 3: File-level copy
@@ -141,7 +141,7 @@ The stop is the final pass, the conversion, and the start of the new server. In 
 
 ### Limits
 
-- A Windows agent move works only for a Classic virtual server and only to a VPC virtual server; a plan for a Windows agent move to a bare metal target is refused. A Linux agent move can also go to a VPC bare metal server, with a boot disk that fits the server's drive, because a warm move cannot make a disk smaller. The tool builds that move, but no lab run has moved a server this way yet, so try it on a server you can move again.
+- A Windows agent move works only for a Classic virtual server and only to a VPC virtual server; a plan for a Windows agent move to a bare metal target is refused. A Linux agent move can also go to a VPC bare metal server, with a boot disk that fits the server's drive, because a warm move cannot make a disk smaller. A lab run on 19 December 2026 moved a small Linux Classic virtual server this way. No lab run has moved a Classic bare metal server this way, so try that on a server you can move again.
 - Before the first copy, a Windows agent reads the size and free space of each volume. The plan refuses the move with `agent-vss-space` when a volume has less free space than a tenth of its size, or less than 1 GiB, because the shadow copies that the final pass reads from are kept on the volume itself. Delete files or extend the disk, then plan again. This is the tool's own rule, not a limit that Windows states.
 - The agent dials out from the Classic server to the worker on TCP port 9443, so the Classic server and the worker must reach each other, for example through a Transit Gateway.
 - The first copy of a Classic server's disk that the kernel's list cannot cover is read whole. The lab move in the warm tutorial read both partitions whole.
@@ -195,10 +195,10 @@ Table 2 maps every move path to its method. The conversion of the guest follows 
 
 Table 2: The copy method of each move path
 
-A Classic source cannot move to a VPC bare metal server, and a Veeam backup cannot either. Only vSphere, OVA, Hyper-V and OpenShift Virtualization sources can.
+A Veeam backup cannot move to a VPC bare metal server. vSphere, Classic, OVA, disk image, Hyper-V and OpenShift Virtualization sources can, and so can the KVM, Proxmox, VirtualBox, Xen and physical machine sources, which move as a disk image.
 
 ## Next steps
 
 - [Check a plan to move a Classic server with v2v on IBM Cloud](classic-moves.md), to see the time warning that each Classic plan gives
-- [Move Classic servers to VPC with v2v: four tutorials](tutorials-index.md)
+- [Move Classic servers to VPC with v2v: six tutorials](tutorials-index.md)
 - [Find out why a move failed in v2v and what to do next](failed-move.md)

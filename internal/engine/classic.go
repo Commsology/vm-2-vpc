@@ -42,7 +42,7 @@ func classicKind(p plan.Plan) classic.Kind {
 func (r *run) classicSource() (*ClassicSource, error) {
 	c := r.e.d.Classic
 	if c == nil || c.API == nil {
-		return nil, help.Errorf("source-not-configured", "a Classic plan", "Classic", "CLASSIC_USERNAME and CLASSIC_API_KEY")
+		return nil, help.Errorf("source-not-configured", "a Classic plan", "Classic", "CLASSIC_API_KEY")
 	}
 	return c, nil
 }
