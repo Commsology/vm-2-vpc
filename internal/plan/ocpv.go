@@ -1,8 +1,8 @@
 package plan
 
 import (
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/ocpv"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/ocpv"
 )
 
 // OCPV names the OpenShift Virtualization VM an OCPV plan moves. A plan never holds a token: the cluster's address and

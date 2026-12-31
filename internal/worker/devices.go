@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/vpc"
 )
 
 const bytesPerGiB = int64(1) << 30

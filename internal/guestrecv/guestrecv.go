@@ -25,7 +25,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
 )
 
 // DiskJob is one target the receiver writes, in plan order.

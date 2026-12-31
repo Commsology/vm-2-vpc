@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 const passwordsAnswer = `{"passwords":[{"username":"admin","password":"not-this-one"},{"username":"root","password":"` + rootPasswordMarker + `"}]}`

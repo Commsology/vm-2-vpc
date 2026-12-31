@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestinstall"
+	"github.com/commsology/vm-2-vpc/internal/guestinstall"
 )
 
 // DefaultPinDir is where the tracker's objects are pinned in the BPF filesystem. They keep marking writes after the

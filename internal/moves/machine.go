@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/plan"
 )
 
 // proposeMachine proposes the plan of a machine move. No API describes the machine, so the request holds what the plan needs

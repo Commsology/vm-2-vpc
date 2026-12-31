@@ -6,7 +6,7 @@ import (
 	"context"
 	"os"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/cli"
+	"github.com/commsology/vm-2-vpc/internal/cli"
 )
 
 func main() {

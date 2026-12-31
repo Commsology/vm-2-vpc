@@ -4,8 +4,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/plan"
 )
 
 // bitLockerKeyIndex is the index in p.Guest.DiskKeys of the first BitLocker key, or -1. The keys a KeyReader returns are

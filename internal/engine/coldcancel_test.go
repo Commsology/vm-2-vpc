@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/store"
 )
 
 // A cold vSphere move cancelled at or after its new server's create, before the confirm step passes, removes the new

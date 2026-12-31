@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/store"
 )
 
 // ledger is the resource ledger of one move. Every change is saved before the call

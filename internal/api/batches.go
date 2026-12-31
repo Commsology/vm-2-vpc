@@ -3,11 +3,11 @@ package api
 import (
 	"net/http"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/batch"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/moves"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/batch"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/moves"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/store"
 )
 
 // BatchRequest is a batch as the API takes it: the batch itself, and Plans, the plans that its plan: entries name.

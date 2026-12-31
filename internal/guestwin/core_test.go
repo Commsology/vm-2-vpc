@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guesttrack"
+	"github.com/commsology/vm-2-vpc/internal/guesttrack"
 )
 
 const blk = guesttrack.BlockSize

@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/classic"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/commsology/vm-2-vpc/internal/classic"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/vpc"
 )
 
 // bmClassicDeps is clDeps with a VPC client that has the bare metal calls.

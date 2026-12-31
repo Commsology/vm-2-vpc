@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/pkgmirror"
+	"github.com/commsology/vm-2-vpc/internal/pkgmirror"
 )
 
 // BareMetalFacts is what bm-check.sh reads from the copied disks of a guest bound for a bare metal server (spec 3.4,

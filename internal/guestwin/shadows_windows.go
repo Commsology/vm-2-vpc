@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
 )
 
 // SystemShadows is Shadows for the running system: Diskshadow and Win32_ShadowCopy through the Requester, shadow copy devices

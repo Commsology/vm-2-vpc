@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestpush"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/guestpush"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/store"
 )
 
 // machineWorld is an agent world with no Classic account: a machine is moved through the agent the customer installs, and

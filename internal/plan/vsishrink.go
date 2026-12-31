@@ -1,6 +1,6 @@
 package plan
 
-import "github.com/neil1taylor/vm-2-vpc/internal/help"
+import "github.com/commsology/vm-2-vpc/internal/help"
 
 // A cold Classic move onto a virtual server can make an oversized boot disk smaller (spec 23). The plan names the size of the
 // boot volume (target.shrinkBootToGB). It cannot read how much of the disk is used, so it checks only what it can know, and the

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
 )
 
 // BitLockerScript is the whole of the agent's BitLocker query: a fixed text with no input in it. It lists the encryptable

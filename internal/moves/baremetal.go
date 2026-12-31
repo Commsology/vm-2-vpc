@@ -9,11 +9,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestos"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
-	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/commsology/vm-2-vpc/internal/guestos"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/vpc"
 )
 
 // BareMetalLimit is how many bare metal servers VPC lets an account have in a region (spec 3.4, bm-account-limit).

@@ -12,7 +12,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestnet"
+	"github.com/commsology/vm-2-vpc/internal/guestnet"
 )
 
 // Limits on what the worker reads back from a guest, whose disk is not trusted.

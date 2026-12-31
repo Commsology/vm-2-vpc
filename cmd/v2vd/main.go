@@ -22,16 +22,16 @@ import (
 
 	"github.com/IBM/go-sdk-core/v5/core"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/api"
-	"github.com/neil1taylor/vm-2-vpc/internal/auth"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/moves"
-	"github.com/neil1taylor/vm-2-vpc/internal/runner"
-	"github.com/neil1taylor/vm-2-vpc/internal/sources"
-	"github.com/neil1taylor/vm-2-vpc/internal/tlsutil"
-	"github.com/neil1taylor/vm-2-vpc/internal/version"
-	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vm-2-vpc/web"
+	"github.com/commsology/vm-2-vpc/internal/api"
+	"github.com/commsology/vm-2-vpc/internal/auth"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/moves"
+	"github.com/commsology/vm-2-vpc/internal/runner"
+	"github.com/commsology/vm-2-vpc/internal/sources"
+	"github.com/commsology/vm-2-vpc/internal/tlsutil"
+	"github.com/commsology/vm-2-vpc/internal/version"
+	"github.com/commsology/vm-2-vpc/internal/vpc"
+	"github.com/commsology/vm-2-vpc/web"
 )
 
 // keptSweepEvery is how often v2vd looks for kept failed bare metal servers whose time has come.

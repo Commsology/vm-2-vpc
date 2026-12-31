@@ -5,8 +5,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/ova"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/ova"
 )
 
 // DefaultScratchGB is the scratch space a worker has for an OVA when worker.scratchGB is not set: the volume the worker

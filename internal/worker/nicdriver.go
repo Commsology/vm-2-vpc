@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/pkgmirror"
+	"github.com/commsology/vm-2-vpc/internal/pkgmirror"
 )
 
 // DriverCache is the folder on the worker that holds the network card driver packages from the fetch before switchover

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
-	"github.com/neil1taylor/vm-2-vpc/internal/worker"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/worker"
 )
 
 // Two moves run by one engine at the same time must share nothing: their servers, volumes, keys,

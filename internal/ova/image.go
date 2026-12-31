@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // Disk image formats the tool reads from a file in Object Storage (spec 2026-12-15-disk-image-source).

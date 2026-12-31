@@ -9,9 +9,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/worker"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/worker"
 )
 
 // blKey is a 48-digit recovery key as the key folder holds it, with hyphens.

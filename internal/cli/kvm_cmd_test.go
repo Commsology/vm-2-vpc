@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/moves"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/moves"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/store"
 )
 
 const kvmDomainText = "<domain><name>g1</name><memory>1048576</memory><vcpu>1</vcpu><devices></devices></domain>"

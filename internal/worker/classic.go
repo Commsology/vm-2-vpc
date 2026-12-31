@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // The worker reads a Classic server's disks from its rescue system (spec 5.2 steps 5 and 6). The control side has already

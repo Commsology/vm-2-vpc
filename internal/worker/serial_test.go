@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestnet"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/guestnet"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // fakeBootTools makes a folder of stand-ins for the boot loader tools inside the guest. Each one appends its name and

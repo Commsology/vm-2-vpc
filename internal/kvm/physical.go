@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // descriptionVersion is the version of machine.json this tool reads.

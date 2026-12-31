@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/commsology/vm-2-vpc/internal/guestcopy"
 )
 
 const ioctlVolumeGetVolumeDiskExtents = 0x00560000

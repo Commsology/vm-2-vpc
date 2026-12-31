@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/commsology/vm-2-vpc/internal/guestcopy"
 )
 
 // Making a Classic boot disk smaller so that it fits a bare metal drive (spec docs/specs/2026-11-30-bare-metal-target.md,

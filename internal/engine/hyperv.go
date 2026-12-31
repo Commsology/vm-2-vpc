@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/hyperv"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
-	"github.com/neil1taylor/vm-2-vpc/internal/worker"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/hyperv"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/worker"
 )
 
 // A Hyper-V move (plan 2026-11-27-hyperv-source, Task 2) reads a machine that has a power state, like a vSphere move, and

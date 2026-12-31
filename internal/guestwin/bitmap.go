@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/commsology/vm-2-vpc/internal/guestcopy"
 )
 
 // VolumeBitmap is the allocation bitmap of one NTFS volume, read from a shadow copy of it: one bit for each cluster, bit 0 of

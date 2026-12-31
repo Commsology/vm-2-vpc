@@ -7,12 +7,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/engine"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestos"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/ocpv"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/commsology/vm-2-vpc/internal/engine"
+	"github.com/commsology/vm-2-vpc/internal/guestos"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/ocpv"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/sources"
 )
 
 // OCPV is the OpenShift cluster a plan is read from. *ocpv.Client is the real one.

@@ -7,7 +7,7 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/classiccopy"
+	"github.com/commsology/vm-2-vpc/internal/classiccopy"
 )
 
 // exitCode is the code the fetch script reads: 5 for a source that cannot be read, 6 for a target that cannot be written.

@@ -10,13 +10,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/api"
-	"github.com/neil1taylor/vm-2-vpc/internal/batch"
-	"github.com/neil1taylor/vm-2-vpc/internal/client"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/runner"
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/api"
+	"github.com/commsology/vm-2-vpc/internal/batch"
+	"github.com/commsology/vm-2-vpc/internal/client"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/runner"
+	"github.com/commsology/vm-2-vpc/internal/store"
 )
 
 // batchPoll is how often --wait asks v2vd how the batch is going.

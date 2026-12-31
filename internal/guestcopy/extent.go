@@ -8,7 +8,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
 )
 
 // Extent is a byte range of a disk.

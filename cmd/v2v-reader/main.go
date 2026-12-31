@@ -19,9 +19,9 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestrecv"
-	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
-	"github.com/neil1taylor/vm-2-vpc/internal/reader"
+	"github.com/commsology/vm-2-vpc/internal/guestrecv"
+	"github.com/commsology/vm-2-vpc/internal/nfc"
+	"github.com/commsology/vm-2-vpc/internal/reader"
 )
 
 func main() {

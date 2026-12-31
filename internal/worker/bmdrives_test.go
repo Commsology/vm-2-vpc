@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/plan"
 )
 
 func testKey(t *testing.T) []byte {

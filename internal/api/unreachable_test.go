@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
-	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
+	"github.com/commsology/vm-2-vpc/internal/nfc"
+	"github.com/commsology/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/hyperv"
-	"github.com/neil1taylor/vm-2-vpc/internal/moves"
-	"github.com/neil1taylor/vm-2-vpc/internal/ocpv"
-	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/commsology/vm-2-vpc/internal/hyperv"
+	"github.com/commsology/vm-2-vpc/internal/moves"
+	"github.com/commsology/vm-2-vpc/internal/ocpv"
+	"github.com/commsology/vm-2-vpc/internal/sources"
 )
 
 const parisURL = "https://vc-paris.example.com/sdk"

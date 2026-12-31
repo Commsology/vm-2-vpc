@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/sources"
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/sources"
+	"github.com/commsology/vm-2-vpc/internal/store"
 )
 
 const namedSources = "sources:\n  - {name: vc-b, kind: vcenter, url: 'https://vc-b.example/sdk', thumbprint: AA}\n" +

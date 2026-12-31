@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/commsology/vm-2-vpc/internal/guestcopy"
 )
 
 // ShadowMaker makes and deletes shadow copies; *Requester is the real one.

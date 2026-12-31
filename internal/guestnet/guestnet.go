@@ -15,7 +15,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // RenameRulePath is the udev rule that gives the new server's virtio card the name the old card had.

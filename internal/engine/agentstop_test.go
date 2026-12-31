@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/plan"
 )
 
 // scriptedControl is an agent whose answers to a command are a list: each look at the status gets the next one, and the last

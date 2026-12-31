@@ -3,7 +3,7 @@ package plan
 import (
 	"fmt"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // Limits and defaults of the agent settings (spec docs/specs/2026-12-04-warm-agent.md, 7.1 and D255, D258).

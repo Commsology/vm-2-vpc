@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // The calls below are the whole of what the tool does to a Classic server (spec 5.1 item 3, D229): stop it, start it, start

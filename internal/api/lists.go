@@ -10,10 +10,10 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/classic"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/moves"
-	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/commsology/vm-2-vpc/internal/classic"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/moves"
+	"github.com/commsology/vm-2-vpc/internal/vpc"
 )
 
 // VPCLister is the read-only VPC calls the page's lists use, for one region. *vpc.SDKClient is one.

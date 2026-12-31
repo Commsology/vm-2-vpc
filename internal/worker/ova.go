@@ -11,9 +11,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/classiccopy"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/ova"
+	"github.com/commsology/vm-2-vpc/internal/classiccopy"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/ova"
 )
 
 // OVADisk is one disk of the OVA and the worker device its volume is: the member of the tar file to write, and where.

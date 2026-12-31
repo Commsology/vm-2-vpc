@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestpush"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/guestpush"
+	"github.com/commsology/vm-2-vpc/internal/plan"
 )
 
 // fakeAgentWorker is the fake worker that can also receive an agent's copy. A command runs for runningPolls polls and then

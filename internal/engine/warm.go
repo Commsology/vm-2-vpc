@@ -7,15 +7,15 @@ import (
 	"math"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
+	"github.com/commsology/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/reader"
-	"github.com/neil1taylor/vm-2-vpc/internal/source"
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
-	"github.com/neil1taylor/vm-2-vpc/internal/warm"
-	"github.com/neil1taylor/vm-2-vpc/internal/worker"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/reader"
+	"github.com/commsology/vm-2-vpc/internal/source"
+	"github.com/commsology/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/warm"
+	"github.com/commsology/vm-2-vpc/internal/worker"
 )
 
 // requestPoll is how often a waiting warm move looks for a switchover or cancel request.

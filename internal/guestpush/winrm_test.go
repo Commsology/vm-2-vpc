@@ -23,8 +23,8 @@ import (
 
 	"github.com/masterzen/winrm"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestwin"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/guestwin"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // fakeShell stands for the Windows server's WinRM shell: it records every script and its input, and answers with

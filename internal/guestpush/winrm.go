@@ -14,9 +14,9 @@ import (
 
 	"github.com/masterzen/winrm"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/hyperv"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/hyperv"
 )
 
 // The names below are what the Windows agent uses: internal/guestwin installs the program at WindowsInstalledPath and

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/engine"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/worker"
+	"github.com/commsology/vm-2-vpc/internal/engine"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/worker"
 )
 
 // Key is the value of one disk key, read on the machine that runs the move. It must never reach a log, a record, a

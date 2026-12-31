@@ -3,8 +3,8 @@ package plan
 import (
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/vpc"
 )
 
 // CheckVolumeProfiles checks every disk's volume against the capacity limits the VPC API gives for its profile: the

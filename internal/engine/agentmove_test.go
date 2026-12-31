@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/classic"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestpush"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
-	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vm-2-vpc/internal/worker"
+	"github.com/commsology/vm-2-vpc/internal/classic"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/guestpush"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/vpc"
+	"github.com/commsology/vm-2-vpc/internal/worker"
 )
 
 const agentHostKey = "10.118.0.10 ssh-ed25519 AAAAagenthost"

@@ -3,7 +3,7 @@ package plan
 import (
 	"net/netip"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // Machine names the machine a machine plan moves: a Linux machine that is not a Classic server and not on a hypervisor the tool

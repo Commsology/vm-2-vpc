@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
-	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
+	"github.com/commsology/vm-2-vpc/internal/nfc"
+	"github.com/commsology/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/moves"
-	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/commsology/vm-2-vpc/internal/moves"
+	"github.com/commsology/vm-2-vpc/internal/vpc"
 )
 
 // fakeLister is the VPC calls for one region. A non-nil err is what every call answers.

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/kvm"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/kvm"
+	"github.com/commsology/vm-2-vpc/internal/plan"
 )
 
 const (

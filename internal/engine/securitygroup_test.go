@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/vpc"
 )
 
 // FindSecurityGroup is the fake's answer for a security group of the plan's VPC: found unless it is listed in

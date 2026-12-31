@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/classiccopy"
+	"github.com/commsology/vm-2-vpc/internal/classiccopy"
 )
 
 // readerBinary builds the real v2v-reader once for the tests, so the script runs the copy it runs on the worker.
@@ -33,7 +33,7 @@ func readerBinary(t *testing.T) string {
 			return
 		}
 		readerPath = filepath.Join(dir, "v2v-reader")
-		if out, err := exec.Command("go", "build", "-o", readerPath, "github.com/neil1taylor/vm-2-vpc/cmd/v2v-reader").CombinedOutput(); err != nil {
+		if out, err := exec.Command("go", "build", "-o", readerPath, "github.com/commsology/vm-2-vpc/cmd/v2v-reader").CombinedOutput(); err != nil {
 			readerErr = fmt.Errorf("%v: %s", err, out)
 		}
 	})

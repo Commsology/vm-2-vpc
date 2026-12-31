@@ -7,10 +7,10 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestos"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/ova"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/guestos"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/ova"
+	"github.com/commsology/vm-2-vpc/internal/plan"
 )
 
 // proposeOVA proposes an OVA plan: the disks, firmware, guest, CPUs and memory come from the OVA's descriptor (read by

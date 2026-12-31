@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"embed"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // embedded holds internal/moves/embed. The directory always contains the committed PLACEHOLDER file, so the package

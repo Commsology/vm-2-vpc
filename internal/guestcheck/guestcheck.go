@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcutover"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vm-2-vpc/internal/guesttrack"
+	"github.com/commsology/vm-2-vpc/internal/guestcutover"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/guesttrack"
 )
 
 // HungTaskPanicPath is the kernel setting that reboots the system when a task is stuck longer than the hung-task time limit.

@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestos"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/reader"
-	"github.com/neil1taylor/vm-2-vpc/internal/source"
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
-	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
-	"github.com/neil1taylor/vm-2-vpc/internal/worker"
+	"github.com/commsology/vm-2-vpc/internal/guestos"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/reader"
+	"github.com/commsology/vm-2-vpc/internal/source"
+	"github.com/commsology/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/vpc"
+	"github.com/commsology/vm-2-vpc/internal/worker"
 )
 
 // The steps of a cold move onto a bare metal server (spec 3.6). Step names are stored in records, so these have their

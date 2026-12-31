@@ -1,8 +1,8 @@
 package plan
 
 import (
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/ova"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/ova"
 )
 
 // IsFile says whether the plan moves a file the worker downloads (an OVA or a disk image) and not a machine.

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestrecv"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/guestrecv"
 )
 
 func TestStartAgentReceiverGivesTheJobOnStdinAndReturnsTheFingerprint(t *testing.T) {

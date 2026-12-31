@@ -18,12 +18,12 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/classic"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/hyperv"
-	"github.com/neil1taylor/vm-2-vpc/internal/ocpv"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/vbr"
+	"github.com/commsology/vm-2-vpc/internal/classic"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/hyperv"
+	"github.com/commsology/vm-2-vpc/internal/ocpv"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/vbr"
 )
 
 // Kind is what a source is.

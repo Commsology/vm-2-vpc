@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/store"
 )
 
 // driverResult is the network card driver step of a bare metal move in one word: "not needed" when the guest's kernel

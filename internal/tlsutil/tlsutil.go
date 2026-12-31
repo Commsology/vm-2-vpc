@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // File names of the self-signed certificate and key kept in the state directory.

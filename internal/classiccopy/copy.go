@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/commsology/vm-2-vpc/internal/guestcopy"
 )
 
 // StockImageBytes is the size of the stock image that a Classic move's boot volume is made from (64 GiB). A new volume holds

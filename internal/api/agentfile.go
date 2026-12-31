@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestpush"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/guestpush"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // InstallCommandHeader carries the one command that installs the downloaded agent file.

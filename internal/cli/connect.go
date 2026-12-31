@@ -8,9 +8,9 @@ import (
 
 	"github.com/IBM/go-sdk-core/v5/core"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/client"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/tlsutil"
+	"github.com/commsology/vm-2-vpc/internal/client"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/tlsutil"
 )
 
 // exchangeAPIKey swaps the user's own IBM Cloud API key for an IAM access token.

@@ -30,8 +30,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/nbdagent"
-	"github.com/neil1taylor/vm-2-vpc/internal/ramenv"
+	"github.com/commsology/vm-2-vpc/internal/nbdagent"
+	"github.com/commsology/vm-2-vpc/internal/ramenv"
 )
 
 func main() {

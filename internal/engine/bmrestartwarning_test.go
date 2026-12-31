@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/worker"
+	"github.com/commsology/vm-2-vpc/internal/worker"
 )
 
 // loseServerOnce makes the first copy or fetch fail and the server stop answering SSH once, so the engine

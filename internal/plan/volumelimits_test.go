@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/commsology/vm-2-vpc/internal/vpc"
 )
 
 var gen1Only = []vpc.VolumeLimits{

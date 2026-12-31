@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestnet"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
-	"github.com/neil1taylor/vm-2-vpc/internal/vbr"
-	"github.com/neil1taylor/vm-2-vpc/internal/worker"
+	"github.com/commsology/vm-2-vpc/internal/guestnet"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/vbr"
+	"github.com/commsology/vm-2-vpc/internal/worker"
 )
 
 var veeamStepNames = []string{"1-plan-check", "2-worker", "3-present", "4-volumes", "5-attach", "6-copy-convert", "7-detach", "8-release", "9-vsi", "10-confirm", "11-finish"}

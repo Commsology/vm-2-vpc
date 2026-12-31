@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // twoVCentersAndTwoClusters is two vCenters, one marked default, and two OpenShift clusters with no default.

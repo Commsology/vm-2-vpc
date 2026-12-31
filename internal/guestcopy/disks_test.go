@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
 )
 
 func writeSys(t *testing.T, root, rel, val string) {

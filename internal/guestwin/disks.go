@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/commsology/vm-2-vpc/internal/guestcopy"
 )
 
 // DiskExtent is a run of bytes of one disk that a volume occupies (DISK_EXTENT).

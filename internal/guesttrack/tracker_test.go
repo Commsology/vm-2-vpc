@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestinstall"
+	"github.com/commsology/vm-2-vpc/internal/guestinstall"
 )
 
 // fakeKernel stands in for the kernel: it keeps the control map, the stamp map and the counters in memory and pins by

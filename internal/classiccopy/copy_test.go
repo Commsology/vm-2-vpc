@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/commsology/vm-2-vpc/internal/guestcopy"
 )
 
 func ext(o, l uint64) guestcopy.Extent { return guestcopy.Extent{Offset: o, Length: l} }

@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcompare"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/guestcompare"
+	"github.com/commsology/vm-2-vpc/internal/guestcopy"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
 )
 
 // progressEvery is the shortest wait between two progress reports of a first copy.

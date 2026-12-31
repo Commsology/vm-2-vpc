@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestnet"
+	"github.com/commsology/vm-2-vpc/internal/guestnet"
 )
 
 func tarGz(t *testing.T, files []guestnet.File) string {

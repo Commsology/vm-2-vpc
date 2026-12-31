@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestpush"
+	"github.com/commsology/vm-2-vpc/internal/guestpush"
 )
 
 func withAgentFiles(t *testing.T, e *env) *guestpush.Store {

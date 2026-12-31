@@ -17,8 +17,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestagent"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/guestagent"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
 )
 
 func main() {

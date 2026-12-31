@@ -4,11 +4,11 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/api"
-	"github.com/neil1taylor/vm-2-vpc/internal/moves"
-	"github.com/neil1taylor/vm-2-vpc/internal/runner"
-	"github.com/neil1taylor/vm-2-vpc/internal/sources"
-	"github.com/neil1taylor/vm-2-vpc/internal/version"
+	"github.com/commsology/vm-2-vpc/internal/api"
+	"github.com/commsology/vm-2-vpc/internal/moves"
+	"github.com/commsology/vm-2-vpc/internal/runner"
+	"github.com/commsology/vm-2-vpc/internal/sources"
+	"github.com/commsology/vm-2-vpc/internal/version"
 )
 
 // settingsOf builds what GET /settings answers, one field at a time from the config. No credential is copied: the vCenter

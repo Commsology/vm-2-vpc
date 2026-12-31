@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
+	"github.com/commsology/vm-2-vpc/internal/nfc"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/engine"
-	"github.com/neil1taylor/vm-2-vpc/internal/hyperv"
-	"github.com/neil1taylor/vm-2-vpc/internal/moves"
-	"github.com/neil1taylor/vm-2-vpc/internal/ocpv"
-	"github.com/neil1taylor/vm-2-vpc/internal/sources"
-	"github.com/neil1taylor/vm-2-vpc/internal/vbr"
+	"github.com/commsology/vm-2-vpc/internal/engine"
+	"github.com/commsology/vm-2-vpc/internal/hyperv"
+	"github.com/commsology/vm-2-vpc/internal/moves"
+	"github.com/commsology/vm-2-vpc/internal/ocpv"
+	"github.com/commsology/vm-2-vpc/internal/sources"
+	"github.com/commsology/vm-2-vpc/internal/vbr"
 )
 
 func testSet(t *testing.T) *sources.Set {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/worker"
+	"github.com/commsology/vm-2-vpc/internal/worker"
 )
 
 // The conversion log is copied from the worker into the move's folder before the worker is deleted, on success,

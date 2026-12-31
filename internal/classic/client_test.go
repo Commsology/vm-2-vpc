@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // The answers below are shaped like the Classic REST API's answers to the object masks the client asks for. Every value

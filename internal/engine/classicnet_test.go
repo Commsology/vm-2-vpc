@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestnet"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/guestnet"
+	"github.com/commsology/vm-2-vpc/internal/plan"
 )
 
 const (

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/kvm"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/kvm"
+	"github.com/commsology/vm-2-vpc/internal/plan"
 )
 
 // KVMHost is a login to a KVM or Proxmox host: it runs read commands, and stops a guest when the request allows.

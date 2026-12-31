@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/nbdagent"
+	"github.com/commsology/vm-2-vpc/internal/nbdagent"
 )
 
 func TestParseServe(t *testing.T) {

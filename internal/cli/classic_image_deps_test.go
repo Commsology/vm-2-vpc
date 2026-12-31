@@ -3,8 +3,8 @@ package cli
 import (
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/classic"
-	"github.com/neil1taylor/vm-2-vpc/internal/engine"
+	"github.com/commsology/vm-2-vpc/internal/classic"
+	"github.com/commsology/vm-2-vpc/internal/engine"
 )
 
 // A local command reads a Classic server by image with the same constructions v2vd uses, so the real dependencies carry

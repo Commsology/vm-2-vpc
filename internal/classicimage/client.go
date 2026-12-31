@@ -20,8 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/classic"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/classic"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // ServerID is the Classic id of a virtual server; ImageID is the id of an image template. They are not interchangeable.

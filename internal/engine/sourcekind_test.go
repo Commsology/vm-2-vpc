@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/store"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/store"
 )
 
 // The source kind is its own field of a run: the helpers answer from the kind whatever step set the run uses (#461).

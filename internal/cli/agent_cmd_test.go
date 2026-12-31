@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/api"
+	"github.com/commsology/vm-2-vpc/internal/api"
 )
 
 func agentHandler(w http.ResponseWriter, _ *http.Request) {

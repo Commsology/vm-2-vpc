@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/pkgmirror"
+	"github.com/commsology/vm-2-vpc/internal/pkgmirror"
 )
 
 // fetchFakeAptGet stands in for apt-get in bm-driver-fetch.sh. FAKE_URIS is what --print-uris prints, one package a line;

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
 )
 
 // FirstCopy copies every disk of the guest in plan order. Disks are chosen by size and role: the Classic config disk

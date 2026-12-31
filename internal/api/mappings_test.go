@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/mapping"
+	"github.com/commsology/vm-2-vpc/internal/mapping"
 )
 
 const mappingBody = `{"name":"lab","networks":{"VM Network":"v2v-sn"},"datastores":{"ds1":"general-purpose"},"resourceGroup":"vsphere-2-vpc-rg","tags":["project:vsphere-2-vpc"]}`

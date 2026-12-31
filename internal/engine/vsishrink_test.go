@@ -3,10 +3,10 @@ package engine
 import (
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/rescue"
-	"github.com/neil1taylor/vm-2-vpc/internal/worker"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/rescue"
+	"github.com/commsology/vm-2-vpc/internal/worker"
 )
 
 // shrunkVSIPlan is a Classic server whose 30 GB boot disk goes onto a 10 GB boot volume of a virtual server (spec 23).

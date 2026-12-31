@@ -4,11 +4,11 @@ import (
 	"context"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestos"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/pkgmirror"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/worker"
+	"github.com/commsology/vm-2-vpc/internal/guestos"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/pkgmirror"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/worker"
 )
 
 // BareMetalChecker reads the copied disks of a guest bound for a bare metal server, with every device opened read only.

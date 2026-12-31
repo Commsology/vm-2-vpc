@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/pkgmirror"
+	"github.com/commsology/vm-2-vpc/internal/pkgmirror"
 )
 
 // checkedFacts is what BareMetalCheck returns for an Ubuntu guest without ionic whose sources name etc.

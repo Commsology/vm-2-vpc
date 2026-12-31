@@ -5,7 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/hook"
+	"github.com/commsology/vm-2-vpc/internal/hook"
 )
 
 func (s *session) hooksCmd() *cobra.Command {

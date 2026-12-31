@@ -1,4 +1,4 @@
-module github.com/neil1taylor/vm-2-vpc
+module github.com/commsology/vm-2-vpc
 
 go 1.27
 

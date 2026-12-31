@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/commsology/vm-2-vpc/internal/guestcopy"
 )
 
 func TestLineSaysWhatEachPartitionDidAndWhatTheDiskWrites(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/commsology/vm-2-vpc/internal/sources"
 )
 
 // oneOfEachKind is a sources file with a named source of every kind.

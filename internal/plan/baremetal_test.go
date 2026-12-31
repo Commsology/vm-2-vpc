@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // bmPlan is a bare metal plan that passes every static check: an Ubuntu 24.04 guest with a boot disk and one data

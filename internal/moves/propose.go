@@ -2,22 +2,22 @@ package moves
 
 import (
 	"context"
-	"github.com/neil1taylor/vm-2-vpc/internal/kvm"
+	"github.com/commsology/vm-2-vpc/internal/kvm"
 	"os"
 	"regexp"
 	"sort"
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
+	"github.com/commsology/vm-2-vpc/internal/vsphere"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestos"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/hook"
-	"github.com/neil1taylor/vm-2-vpc/internal/mapping"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
-	"github.com/neil1taylor/vm-2-vpc/internal/source"
-	"github.com/neil1taylor/vm-2-vpc/internal/sources"
-	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/commsology/vm-2-vpc/internal/guestos"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/hook"
+	"github.com/commsology/vm-2-vpc/internal/mapping"
+	"github.com/commsology/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/source"
+	"github.com/commsology/vm-2-vpc/internal/sources"
+	"github.com/commsology/vm-2-vpc/internal/vpc"
 )
 
 // The defaults of a proposal: the region, and the profile and boot volume size of the worker.

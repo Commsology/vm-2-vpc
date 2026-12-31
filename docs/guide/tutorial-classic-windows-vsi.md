@@ -530,7 +530,7 @@ The second warning is the one to read before you start. At the switchover the ag
 
 ### Warm step 2b: Read the server's WinRM certificate fingerprint and add it to the plan
 
-The tool installs the agent on a Windows server over WinRM with TLS (TCP 5986), and it logs in with the Administrator password. It does not send that password to a certificate it only saw on the network, because a party in the network path could have put its own certificate there. So the plan must name the certificate of the server itself, and you read it at the server. A plan without it is refused at step 1, before the tool builds a worker or reads the password. A plan that names another certificate is also refused at step 1, in about 1 second, with the error code `agent-windows-cert-wrong`: the message says that the fingerprint in the plan (`agent.winrmCertSHA256`) is not the one the server shows, that nothing was sent to it and that no password was included, and it prints the command that shows the right one. Nothing is built ([#930](https://github.com/neil1taylor/vm-2-vpc/issues/930)). The lab proved this on 18 December 2026 with a value of 64 digits `a`.
+The tool installs the agent on a Windows server over WinRM with TLS (TCP 5986), and it logs in with the Administrator password. It does not send that password to a certificate it only saw on the network, because a party in the network path could have put its own certificate there. So the plan must name the certificate of the server itself, and you read it at the server. A plan without it is refused at step 1, before the tool builds a worker or reads the password. A plan that names another certificate is also refused at step 1, in about 1 second, with the error code `agent-windows-cert-wrong`: the message says that the fingerprint in the plan (`agent.winrmCertSHA256`) is not the one the server shows, that nothing was sent to it and that no password was included, and it prints the command that shows the right one. Nothing is built. The lab proved this on 18 December 2026 with a value of 64 digits `a`.
 
 On the Classic server, in a PowerShell prompt, run the command that the refusal prints. It prints the SHA-256 fingerprint of the certificate that the WinRM HTTPS listener shows:
 
@@ -542,7 +542,7 @@ $t=(Get-ChildItem WSMan:\localhost\Listener\*\CertificateThumbprint).Value; [Bit
 B8B2E012CC6261876A5C3FB1<the other 40 digits>
 ```
 
-The page shows the first 24 of the 64 hexadecimal digits. Add the whole value to the plan file as an `agent` block at the end. The block needs only the fingerprint. The other three settings take their defaults when you leave them out ([#929](https://github.com/neil1taylor/vm-2-vpc/issues/929)): for a Windows source a final-pass limit of 400 seconds, a stream interval of 10 seconds and a watchdog of 5 minutes.
+The page shows the first 24 of the 64 hexadecimal digits. Add the whole value to the plan file as an `agent` block at the end. The block needs only the fingerprint. The other three settings take their defaults when you leave them out: for a Windows source a final-pass limit of 400 seconds, a stream interval of 10 seconds and a watchdog of 5 minutes.
 
 ```yaml
 agent:
@@ -663,7 +663,7 @@ With one set of all three volumes, the final shadow copy of the pass could fail 
 the agent says of the final pass: the final shadow copy failed (diskshadow: exit status 4: Microsoft DiskShadow version 1.0) and was asked for once more after 10s; the second try worked
 ```
 
-The Application log of the Classic server then holds a VSS error, event 12289 with `The parameter is incorrect`, for the second volume of the shadow copy set (D:) ([#872](https://github.com/neil1taylor/vm-2-vpc/issues/872)). Since then the tool takes each volume in its own set, and the retry applies to one volume only. In the seventh run (18 December 2026) 6 of 6 final passes worked at the first try for all 18 volume copies, with no retry. Six passes are fewer than the 12 asked for, so #872 stays open; the output above is from the earlier runs.
+The Application log of the Classic server then holds a VSS error, event 12289 with `The parameter is incorrect`, for the second volume of the shadow copy set (D:). Since then the tool takes each volume in its own set, and the retry applies to one volume only. In the seventh run (18 December 2026) 6 of 6 final passes worked at the first try for all 18 volume copies, with no retry. Six passes are fewer than the 12 asked for, so #872 stays open; the output above is from the earlier runs.
 
 ### Warm step 6: Read the result of the move
 

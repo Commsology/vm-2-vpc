@@ -5,11 +5,11 @@ import (
 	"crypto/tls"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestagent"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcutover"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vm-2-vpc/internal/guesttrack"
+	"github.com/commsology/vm-2-vpc/internal/guestagent"
+	"github.com/commsology/vm-2-vpc/internal/guestcopy"
+	"github.com/commsology/vm-2-vpc/internal/guestcutover"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/guesttrack"
 )
 
 // bitLockerTimeout is the longest the agent waits for the BitLocker query.

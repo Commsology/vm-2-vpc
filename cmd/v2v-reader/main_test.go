@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/classiccopy"
+	"github.com/commsology/vm-2-vpc/internal/classiccopy"
 )
 
 func TestCtlRefusesAVerbItDoesNotKnow(t *testing.T) {

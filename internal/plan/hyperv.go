@@ -3,7 +3,7 @@ package plan
 import (
 	"strings"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/help"
 )
 
 // HyperV names the Hyper-V VM a Hyper-V plan moves. A plan never holds a credential: the host's login is in v2vd's settings.

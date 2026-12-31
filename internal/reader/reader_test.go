@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/nfc"
-	"github.com/neil1taylor/vm-2-vpc/internal/nfc/nfctest"
-	"github.com/neil1taylor/vm-2-vpc/internal/vsphere"
+	"github.com/commsology/vm-2-vpc/internal/nfc"
+	"github.com/commsology/vm-2-vpc/internal/nfc/nfctest"
+	"github.com/commsology/vm-2-vpc/internal/vsphere"
 )
 
 const (

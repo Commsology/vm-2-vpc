@@ -7,9 +7,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/api"
-	"github.com/neil1taylor/vm-2-vpc/internal/moves"
-	"github.com/neil1taylor/vm-2-vpc/internal/sources"
+	"github.com/commsology/vm-2-vpc/internal/api"
+	"github.com/commsology/vm-2-vpc/internal/moves"
+	"github.com/commsology/vm-2-vpc/internal/sources"
 )
 
 func (s *session) sourcesCmd() *cobra.Command {

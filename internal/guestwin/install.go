@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestinstall"
+	"github.com/commsology/vm-2-vpc/internal/guestinstall"
 )
 
 // Names on the guest. The data folder holds the program (the push script runs `uninstall` from it, as

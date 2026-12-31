@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/commsology/vm-2-vpc/internal/guestcopy"
 )
 
 type fakeTracker struct {

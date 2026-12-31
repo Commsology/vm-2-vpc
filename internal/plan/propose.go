@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/vpc"
 )
 
 // maxNonSDPBootGB is the largest boot volume a profile other than sdp allows (spec section 9).

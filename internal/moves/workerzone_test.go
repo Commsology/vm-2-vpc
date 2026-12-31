@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/vpc"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/vpc"
 )
 
 // zoneDeps is a harness whose target subnet is in eu-de-3 and whose region also has the worker subnets v2v-workers-3

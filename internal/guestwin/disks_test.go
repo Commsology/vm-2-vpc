@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
+	"github.com/commsology/vm-2-vpc/internal/guestcopy"
 )
 
 // volumeExtents builds a VOLUME_DISK_EXTENTS buffer: NumberOfDiskExtents (4 bytes, then 4 of padding so the extents are

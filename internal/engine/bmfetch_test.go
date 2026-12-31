@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/worker"
+	"github.com/commsology/vm-2-vpc/internal/worker"
 )
 
 // A fetch onto a bare metal server writes the whole drive, so the worker counts the drive's bytes. The note about a

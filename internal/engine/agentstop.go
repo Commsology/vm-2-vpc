@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vm-2-vpc/internal/help"
-	"github.com/neil1taylor/vm-2-vpc/internal/plan"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/help"
+	"github.com/commsology/vm-2-vpc/internal/plan"
 )
 
 // stopGrace is how long beyond the plan's watchdog the control side waits for the agent to say it has thawed the source: the

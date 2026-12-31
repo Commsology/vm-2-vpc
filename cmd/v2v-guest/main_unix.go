@@ -13,14 +13,14 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/neil1taylor/vm-2-vpc/internal/classiccopy"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestagent"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcheck"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcopy"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestcutover"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestinstall"
-	"github.com/neil1taylor/vm-2-vpc/internal/guestlink"
-	"github.com/neil1taylor/vm-2-vpc/internal/guesttrack"
+	"github.com/commsology/vm-2-vpc/internal/classiccopy"
+	"github.com/commsology/vm-2-vpc/internal/guestagent"
+	"github.com/commsology/vm-2-vpc/internal/guestcheck"
+	"github.com/commsology/vm-2-vpc/internal/guestcopy"
+	"github.com/commsology/vm-2-vpc/internal/guestcutover"
+	"github.com/commsology/vm-2-vpc/internal/guestinstall"
+	"github.com/commsology/vm-2-vpc/internal/guestlink"
+	"github.com/commsology/vm-2-vpc/internal/guesttrack"
 )
 
 func options(file []byte) guestinstall.Options {
