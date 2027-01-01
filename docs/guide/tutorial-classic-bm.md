@@ -231,13 +231,13 @@ steps:
   10-confirm     47s
   11-finish      1s
 resources:
-  ssh-key   v2v-c4b7d804-key             deleted      r010-a97958da-2b36-47e3-af77-4ac3d4526efe
+  ssh-key   v2v-c4b7d804-key             deleted      r010-00000000-0000-4000-8000-000000000029
   volume    v2v-c4b7d804-worker-boot     deleted      
-  reserved-ip v2v-c4b7d804-worker-ip       deleted      02d7-ed4dcffa-07cb-4447-b502-7750fe53387e
-  instance  v2v-c4b7d804-worker          deleted      02d7_f87a0c51-1b55-49b1-88a9-7d2a26872b58
-  volume    v2v-c4b7d804-boot            kept         r010-ceeef0c9-a0bf-4b04-8f62-f18166935730
-  instance  v2v-c4b7d804-tmp             deleted      02d7_ab382f20-8c5b-4557-b036-815ba16c7b0d
-  instance  v2v-lab-lbm                  kept         02d7_bfa76760-5fa1-477a-b0f8-cf7fc23ba567
+  reserved-ip v2v-c4b7d804-worker-ip       deleted      02d7-00000000-0000-4000-8000-000000000030
+  instance  v2v-c4b7d804-worker          deleted      02d7_00000000-0000-4000-8000-000000000031
+  volume    v2v-c4b7d804-boot            kept         r010-00000000-0000-4000-8000-000000000032
+  instance  v2v-c4b7d804-tmp             deleted      02d7_00000000-0000-4000-8000-000000000033
+  instance  v2v-lab-lbm                  kept         02d7_00000000-0000-4000-8000-000000000034
 note: the Classic server v2v-lab-lbm was stopped (stopped) and started into its rescue system
 note: disk device-0 of the Classic server was read from its rescue system and written, 4000225165312 bytes
 note: the volume was cleared after the data of disk device-0 (2097152 bytes zeroed), so nothing an earlier user of the storage left there is read as part of the guest
